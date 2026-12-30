@@ -1,8 +1,8 @@
 import type { Room } from '@colyseus/sdk';
-import { combat, flashlight, items as itemCfg, movement, net, voice as voiceCfg } from '@game/shared/config.ts';
+import { combat, flashlight, items as itemCfg, match as rules, movement, net, voice as voiceCfg } from '@game/shared/config.ts';
 import { lookDirection, rayPlayer, rayWorld } from '@game/shared/combat.ts';
 import { map } from '@game/shared/map.ts';
-import { ClientMessage, type ItemEntry, type ServerMessages } from '@game/shared/messages.ts';
+import { ClientMessage, type DeathMessage, type ItemEntry, type ServerMessages } from '@game/shared/messages.ts';
 import { FIXED_DT, stepMovement, type Input, type MoveState } from '@game/shared/movement.ts';
 import { decodeSnapshot, type OtherSnapshot, type Snapshot } from '@game/shared/snapshot.ts';
 import { on } from '../net/connection.ts';
@@ -15,23 +15,51 @@ import { createVoice } from '../audio/voice.ts';
 import { showScare } from '../horror/jumpscare.ts';
 import { isTouch } from '../settings.ts';
 import { createHud } from '../ui/hud.ts';
+import { toast } from '../ui/overlay.ts';
+import { t } from '../i18n/index.ts';
 import { createWorld } from './world.ts';
 
+export interface GameActions {
+  /** เปิดเมนูพัก เกมยังเดินต่อ ปิดด้วย resume() */
+  pause(volumes: Map<number, number>, alive: boolean): void;
+  /** ผู้เล่นตาย แสดงหน้าตายแล้วเรียก spectate() ถ้าจะดูต่อ */
+  died(death: DeathMessage | undefined): void;
+  toRooms(): void;
+}
+
 /** ฉากระหว่างเล่น: ส่งการควบคุม คาดการณ์ตัวเอง และวาดสิ่งที่เซิร์ฟเวอร์บอก */
-export function startGame(room: Room, myId: number, names: Map<number, string>, actions: { findRoom(): void; menu(volumes: Map<number, number>): void }) {
+export function startGame(room: Room, myId: number, names: Map<number, string>, actions: GameActions) {
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
   const world = createWorld(canvas);
   const volumes = new Map<number, number>(); // ความดังเสียงแชทรายคน
-  const openMenu = () => {
-    if (document.pointerLockElement) document.exitPointerLock();
-    actions.menu(volumes);
+  let covered = false; // เมนูหรือหน้าตายบังอยู่
+  let dead = false;
+  let death: DeathMessage | undefined;
+  const cover = (on: boolean) => {
+    covered = on;
+    controls.setPaused(on);
+    hud.cover(on);
+    touch?.cover(on);
   };
-  const hud = createHud(document.querySelector<HTMLElement>('#hud')!, { findRoom: actions.findRoom, menu: openMenu });
+  const openMenu = () => {
+    if (covered) return;
+    cover(true);
+    actions.pause(volumes, latest?.self.alive ?? true);
+  };
+  const cycle = (step: 1 | -1) => void (watching += step);
+  const loudWarning = () => {
+    toast(t('tooLoud'), 'warn');
+    ignoreLoudFor(600);
+  };
+  const hud = createHud(document.querySelector<HTMLElement>('#hud')!, { menu: openMenu, cycle, toRooms: actions.toRooms });
   const stopAmbience = startAmbience();
   let items: ItemEntry[] = [];
   let seen: OtherSnapshot[] = [];
   const voice = createVoice((id) => seen.find((p) => p.id === id), volumes);
-  micEvents.loud = () => room.send(ClientMessage.loud);
+  micEvents.loud = () => {
+    room.send(ClientMessage.loud);
+    if (latest?.self.alive) loudWarning();
+  };
   micEvents.frame = (bytes) => bytes.length <= voiceCfg.maxFrameBytes && room.connection.isOpen && room.sendBytes(ClientMessage.voice, bytes);
 
   const buffer: Snapshot[] = [];
@@ -57,10 +85,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
   const handlers = {
     fire() {
       const me = latest?.self;
-      if (!me?.alive) {
-        watching++;
-        return;
-      }
+      if (!me?.alive) return;
       if (performance.now() < nextShotAt || me.reloading || me.healing) return;
       if (me.ammo === 0) {
         nextShotAt = performance.now() + 300;
@@ -91,6 +116,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     heal: () => room.send(ClientMessage.heal),
     weapon: (name: 'pistol' | 'rifle') => room.send(ClientMessage.switchWeapon, name),
     menu: openMenu,
+    cycle,
   };
   const controls = createControls(canvas, handlers);
   const touch = isTouch ? createTouch(controls, handlers) : undefined;
@@ -156,6 +182,8 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
 
   on(room, 'snapshot', (bytes: ServerMessages['snapshot']) => {
     const s = decodeSnapshot(bytes);
+    // ไม่ใช้ไมค์: มาตรวัดเต็มแล้วเซิร์ฟเวอร์รีเซ็ตเป็น 0 = เรียกผู้ฟังแล้ว
+    if (!micOn() && s.self.alive && latest && latest.self.noise > 60 && s.self.noise < 5) loudWarning();
     latest = s;
     buffer.push(s);
     if (buffer.length > net.snapshotRate) buffer.shift();
@@ -164,6 +192,12 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     predicted = pending.reduce<MoveState>((state, input) => stepMovement(state, input, map), s.self);
     previous ??= predicted;
     if (Math.abs(renderTick - s.tick) > net.tickRate) renderTick = s.tick;
+    if (!s.self.alive && !dead) {
+      dead = true;
+      controls.setSpectating();
+      cover(true);
+      actions.died(death);
+    }
   });
   on(room, 'hit', (m) => {
     if (m.shooter === myId) {
@@ -175,7 +209,15 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
       play('hurt');
     }
   });
-  on(room, 'reveal', (m) => world.showReveal(m.positions.filter((p) => p.id !== myId), m.durationSec));
+  on(room, 'reveal', (m) => {
+    world.showReveal(m.positions.filter((p) => p.id !== myId), m.durationSec);
+    if (m.durationSec >= rules.revealSec) toast(t('revealed'), 'warn'); // ช่วงต่อเวลาส่งทุกวินาที ไม่ต้องเตือนซ้ำ
+  });
+  on(room, 'phase', (m) => m.phase === 'OVERTIME' && toast(t('overtimeWarn'), 'warn'));
+  on(room, 'death', (m) => {
+    if (m.target === myId) death = m;
+    else toast(t(m.cause === 'left' ? 'playerLeft' : 'eliminated', { name: names.get(m.target) ?? '?' }), m.cause === 'left' ? 'warn' : 'info');
+  });
 
   world.engine.runRenderLoop(() => {
     const dt = Math.min(world.engine.getDeltaTime() / 1000, 0.25);
@@ -218,7 +260,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
       world.drawHand(false, false, false, 0, dt);
       // หลังตาย: มุมมองผู้รอดเท่านั้น (SPEC 3.10)
       const alive = others.filter((p) => p.alive);
-      watched = alive[watching % alive.length];
+      watched = alive[((watching % alive.length) + alive.length) % alive.length];
       if (watched) {
         const eye = watched.crouching ? movement.crouchEyeHeight : movement.eyeHeight;
         world.setView(watched.x, watched.y + eye, watched.z, watched.yaw, watched.pitch, watched.flashlight);
@@ -238,7 +280,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
   // iOS หยุดเสียงเมื่อสลับแอป: ปลุกเมื่อแตะครั้งต่อไป
   addEventListener('pointerdown', unlockAudio);
 
-  return () => {
+  const dispose = () => {
     removeEventListener('pointerdown', unlockAudio);
     micEvents.loud = micEvents.frame = undefined;
     stopAmbience();
@@ -247,5 +289,13 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     controls.dispose();
     hud.dispose();
     world.dispose();
+  };
+  return {
+    dispose,
+    resume() {
+      cover(false);
+      if (!isTouch && !dead) controls.lock();
+    },
+    spectate: () => cover(false),
   };
 }

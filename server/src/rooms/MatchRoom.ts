@@ -10,6 +10,7 @@ interface Seat {
   id: number;
   name: string;
   client: Client;
+  ready: boolean;
 }
 
 export function cleanName(raw: unknown): string | null {
@@ -19,12 +20,23 @@ export function cleanName(raw: unknown): string | null {
   return length >= cfg.nameMin && length <= cfg.nameMax ? name : null;
 }
 
+export function cleanRoomName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return [...raw.replace(/\p{C}/gu, '').trim()].slice(0, cfg.roomNameMax).join('');
+}
+
+/** จำนวนคนสูงสุดที่หัวหน้าห้องเลือก ค่าแปลกปลอมใช้ค่าเต็ม */
+export function cleanLimit(raw: unknown): number {
+  return Number.isInteger(raw) ? Math.max(cfg.minPrivate, Math.min(cfg.maxPlayers, raw as number)) : cfg.maxPlayers;
+}
+
 export class MatchRoom extends Room {
   maxClients = cfg.maxPlayers;
   maxMessagesPerSecond = 140; // input 30 + เสียง 25 + ยิง 10 เผื่อส่งเป็นก้อนหลังเน็ตสะดุด
 
   private isPrivate = false;
   private withBots = false;
+  private displayName = ''; // roomName เป็นของ Colyseus
   private readonly mics = new Map<number, boolean>();
   private roster: { id: number; name: string }[] = [];
   private readonly seats = new Map<string, Seat>(); // sessionId -> ที่นั่ง
@@ -40,6 +52,10 @@ export class MatchRoom extends Room {
     this.patchRate = null; // ไม่ใช้ state sync ของ Colyseus ส่ง snapshot เอง
     this.withBots = options?.bots === true;
     this.isPrivate = this.withBots || options?.private === true;
+    if (this.isPrivate) {
+      this.displayName = cleanRoomName(options?.roomName);
+      this.maxClients = cleanLimit(options?.maxPlayers);
+    }
     if (this.withBots) this.maxClients = 1;
     if (this.isPrivate) await this.setPrivate(true);
 
@@ -64,6 +80,13 @@ export class MatchRoom extends Room {
     this.onMessage(ClientMessage.startMatch, (client) => {
       if (this.isPrivate && this.phase === 'WAITING' && this.idOf(client) === this.hostId() && this.seats.size >= cfg.minPrivate) this.startMatch();
     });
+    // บอกเพื่อนว่าพร้อมแล้ว ไม่บังคับการเริ่ม หัวหน้าห้องยังตัดสินใจเอง
+    this.onMessage(ClientMessage.setReady, (client, on) => {
+      const seat = this.seats.get(client.sessionId);
+      if (!seat || !this.isPrivate || this.phase !== 'WAITING' || seat.ready === (on === true)) return;
+      seat.ready = on === true;
+      this.broadcastLobby();
+    });
 
     // วัดเวลาเอง: เมื่อ patchRate เป็น null Colyseus มี timer อีกตัวเดิน clock ด้วย
     // dt ที่ส่งมาจึงขาดหาย เกมเดินช้ากว่า 30 ครั้ง/วินาที และผู้เล่นโดนดึงถอยหลัง
@@ -79,13 +102,15 @@ export class MatchRoom extends Room {
     const name = cleanName(options?.name);
     if (!name) throw new ServerError(400, 'invalid_name');
     if (this.phase !== 'WAITING' && this.phase !== 'COUNTDOWN') throw new ServerError(403, 'already_started');
-    this.seats.set(client.sessionId, { id: this.nextId++, name, client });
+    this.seats.set(client.sessionId, { id: this.nextId++, name, client, ready: false });
     this.updateCountdown();
     this.broadcastLobby();
   }
 
   onDrop(client: Client) {
-    this.allowReconnection(client, cfg.reconnectSec);
+    // Colyseus เรียกมาแม้ onJoin ปฏิเสธคนนี้ไปแล้ว และ promise ที่ไม่มีใครรับจะปิดทั้งเซิร์ฟเวอร์
+    if (!this.seats.has(client.sessionId)) return;
+    this.allowReconnection(client, cfg.reconnectSec).catch(() => {});
   }
 
   onReconnect(client: Client) {
@@ -135,7 +160,11 @@ export class MatchRoom extends Room {
       hostId: this.hostId(),
       phase: this.match?.phase ?? this.phase,
       countdownSec: this.countdownSec(),
-      players: this.match ? this.roster : [...this.seats.values()].map((s) => ({ id: s.id, name: s.name })),
+      roomName: this.displayName,
+      maxPlayers: this.withBots ? cfg.maxPlayers : this.maxClients,
+      players: this.match
+        ? this.roster.map((p) => ({ ...p, ready: true }))
+        : [...this.seats.values()].map((s) => ({ id: s.id, name: s.name, ready: s.ready || s.id === this.hostId() })),
     };
     client.send('lobby', message);
     if (this.match) client.send('items', this.match.itemList());
@@ -173,7 +202,8 @@ export class MatchRoom extends Room {
 
   private startMatch() {
     this.phase = 'PLAYING';
-    this.lock();
+    // ห้องส่วนตัวไม่ถูกจับคู่อยู่แล้ว ปล่อยไว้ให้ onJoin ตอบ already_started แทนที่จะปนกับห้องเต็ม
+    if (!this.isPrivate) this.lock();
     const seats = [...this.seats.values()];
     const entries = this.withBots ? withBots(seats[0], map) : seats;
     this.roster = entries.map(({ id, name }) => ({ id, name }));

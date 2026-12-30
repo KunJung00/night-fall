@@ -4,6 +4,8 @@ export type Phase = 'WAITING' | 'COUNTDOWN' | 'PLAYING' | 'OVERTIME' | 'ENDED';
 export interface JoinOptions {
   name: string;
   private?: boolean;
+  roomName?: string; // เฉพาะตอนสร้างห้อง
+  maxPlayers?: number; // เฉพาะตอนสร้างห้อง
   bots?: boolean; // ห้องทดสอบ: เล่นคนเดียวกับบอทยืนนิ่ง
 }
 
@@ -20,6 +22,7 @@ export const ClientMessage = {
   micStatus: 'micStatus',
   voice: 'voice', // ไบต์ Opus หนึ่งเฟรม
   startMatch: 'startMatch',
+  setReady: 'setReady', // ล็อบบี้ห้องส่วนตัว: true/false
 } as const;
 
 export interface FireMessage {
@@ -34,6 +37,10 @@ export interface RosterEntry {
   name: string;
 }
 
+export interface LobbyPlayer extends RosterEntry {
+  ready: boolean;
+}
+
 export interface LobbyMessage {
   code: string;
   isPrivate: boolean;
@@ -41,7 +48,9 @@ export interface LobbyMessage {
   hostId: number;
   phase: Phase;
   countdownSec: number;
-  players: RosterEntry[];
+  roomName: string; // ว่าง = ไม่ได้ตั้งชื่อ
+  maxPlayers: number;
+  players: LobbyPlayer[];
 }
 
 export interface PhaseMessage {

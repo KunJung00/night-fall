@@ -64,6 +64,24 @@ const RECIPES = {
     // ความดังเป็นคาบลงตัวกับความยาว จึงวนได้โดยไม่สะดุด
     return [12, (t: number) => (low() * 2.4 + mid() * 0.35) * (0.55 + 0.3 * Math.sin((TAU * t) / 12) + 0.15 * Math.sin((TAU * t) / 4))] as const;
   },
+  // เสียงเมนู
+  uiHover: () => [0.05, (t: number) => Math.sin(TAU * 190 * t) * 0.1 * Math.exp(-t * 90)] as const,
+  uiClick: () => {
+    const wood = softNoise(0.25);
+    return [0.14, (t: number) => wood() * 0.7 * Math.exp(-t * 60) + Math.sin(TAU * 92 * t) * 0.3 * Math.exp(-t * 34)] as const;
+  },
+  uiMove: () => {
+    const air = softNoise(0.05);
+    return [0.45, (t: number) => air() * 0.9 * Math.sin(Math.PI * Math.min(1, t / 0.45)) ** 2] as const;
+  },
+  uiFound: () => [1.6, (t: number) => [110, 165, 220.9].reduce((sum, f, i) => sum + (t > i * 0.14 ? Math.sin(TAU * f * t) * 0.2 * Math.exp(-(t - i * 0.14) * 3) : 0), 0)] as const,
+  uiCount: () => [0.4, (t: number) => Math.sin(TAU * 52 * t) * 0.7 * (Math.exp(-t * 26) + (t > 0.16 ? 0.6 * Math.exp(-(t - 0.16) * 26) : 0))] as const,
+  uiWarn: () => [0.55, (t: number) => (Math.sin(TAU * 311 * t) + Math.sin(TAU * 329 * t)) * 0.12 * Math.min(1, t * 80) * Math.exp(-((t % 0.24) * 9))] as const,
+  uiDeath: () => {
+    const rumble = softNoise(0.02);
+    return [2.6, (t: number) => (rumble() * 2.6 + Math.sin(TAU * (88 * t - 11 * t * t)) * 0.45) * Math.min(1, t * 20) * Math.exp(-t * 1.5)] as const;
+  },
+  uiWin: () => [3, (t: number) => [130.8, 196, 261.6, 311.1].reduce((sum, f, i) => sum + (t > i * 0.22 ? Math.sin(TAU * f * t) * 0.14 * Math.min(1, (t - i * 0.22) * 8) : 0), 0) * Math.min(1, (3 - t) * 0.7)] as const,
 } satisfies Record<string, () => readonly [number, (t: number) => number]>;
 
 export type Sound = keyof typeof RECIPES;
@@ -78,9 +96,11 @@ effects.connect(limiter);
 export const voiceBus = audio.createGain();
 voiceBus.connect(limiter);
 
+export const MIN_VOICE = 0.1;
 export function applyVolume() {
-  effects.gain.value = settings.volume;
-  voiceBus.gain.value = settings.voiceVolume;
+  effects.gain.value = settings.master * settings.volume;
+  // ลดเสียงคนอื่นได้ แต่ปิดเงียบไม่ได้ (F8) เสียงหลักจึงกดแชทต่ำกว่านี้ไม่ได้
+  voiceBus.gain.value = Math.max(MIN_VOICE, settings.master * settings.voiceVolume);
 }
 applyVolume();
 

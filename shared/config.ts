@@ -11,6 +11,7 @@ export const room = {
   codeAlphabet: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
   nameMin: 2,
   nameMax: 16,
+  roomNameMax: 24,
   reconnectSec: 15,
   resultSec: 30,
 };

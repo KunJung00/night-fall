@@ -2,6 +2,7 @@
 import { Button } from '@game/shared/movement.ts';
 import type { Snapshot } from '@game/shared/snapshot.ts';
 import { t } from '../i18n/index.ts';
+import { icon, type IconName } from '../ui/icons.ts';
 import { h } from '../ui/dom.ts';
 import type { Actions, createControls } from './controls.ts';
 
@@ -53,8 +54,10 @@ export function createTouch(controls: ReturnType<typeof createControls>, actions
   base.addEventListener('pointerup', release);
   base.addEventListener('pointercancel', release);
 
-  const button = (name: string, label: string, press: () => void, lift?: () => void) => {
-    const b = h('div', { className: `tbtn ${name}`, textContent: label });
+  const button = (name: string, symbol: IconName, label: string, press: () => void, lift?: () => void) => {
+    const b = h('div', { className: `tbtn ${name}` }, icon(symbol));
+    b.setAttribute('role', 'button');
+    b.setAttribute('aria-label', label);
     b.addEventListener('pointerdown', (e) => {
       b.setPointerCapture(e.pointerId);
       b.classList.add('down');
@@ -71,7 +74,7 @@ export function createTouch(controls: ReturnType<typeof createControls>, actions
 
   // ปุ่มยิงลากเพื่อเล็งต่อได้
   let aim: { x: number; y: number } | undefined;
-  const fire = button('fire', '◎', () => {
+  const fire = button('fire', 'crosshair', t('btn.fire'), () => {
     controls.setFiring(true);
     actions.fire();
   }, () => {
@@ -81,15 +84,15 @@ export function createTouch(controls: ReturnType<typeof createControls>, actions
   fire.addEventListener('pointerdown', (e) => (aim = { x: e.clientX, y: e.clientY }));
   fire.addEventListener('pointermove', (e) => {
     if (!aim) return;
-    controls.turn(e.clientX - aim.x, e.clientY - aim.y, 0.005);
+    controls.turn(e.clientX - aim.x, e.clientY - aim.y, 0.005, true);
     aim = { x: e.clientX, y: e.clientY };
   });
-  const crouchButton = button('crouch', t('btn.crouch'), () => {
+  const crouchButton = button('crouch', 'crouch', t('btn.crouch'), () => {
     crouch = !crouch;
     crouchButton.classList.toggle('on', crouch);
     apply();
   });
-  const jumpButton = button('jump', t('btn.jump'), () => {
+  const jumpButton = button('jump', 'jump', t('btn.jump'), () => {
     jump = Button.jump;
     apply();
   }, () => {
@@ -97,22 +100,28 @@ export function createTouch(controls: ReturnType<typeof createControls>, actions
     apply();
   });
   let holding: 'pistol' | 'rifle' = 'pistol';
-  const swap = button('swap', '', () => actions.weapon(holding === 'rifle' ? 'pistol' : 'rifle'));
-  const pick = button('pick', t('btn.pickup'), actions.pickup);
-  const heal = button('heal', t('btn.heal'), actions.heal);
+  const swap = button('swap', 'rifle', t('btn.swap'), () => actions.weapon(holding === 'rifle' ? 'pistol' : 'rifle'));
+  const pick = button('pick', 'hand', t('btn.pickup'), actions.pickup);
+  const heal = button('heal', 'med', t('btn.heal'), actions.heal);
+  const light = button('light', 'flashlight', t('btn.light'), actions.flashlight);
   const root = h('div', { id: 'touch' },
     base, fire, crouchButton, jumpButton, swap, pick, heal,
-    button('reload', t('btn.reload'), actions.reload),
-    button('light', t('btn.light'), actions.flashlight),
+    button('reload', 'reload', t('btn.reload'), actions.reload),
+    light,
   );
-  document.body.append(root, h('div', { id: 'rotate', textContent: t('rotate') }));
+  document.body.append(root, h('div', { id: 'rotate' }, icon('rotate'), h('p', { textContent: t('rotate') })));
 
+  let shown: IconName = 'rifle';
+  let covered = false;
   return {
+    cover: (on: boolean) => (covered = on),
     update(s: Snapshot, canPick: boolean) {
-      root.hidden = !s.self.alive;
+      root.hidden = covered || !s.self.alive;
       holding = s.self.rifle ? 'rifle' : 'pistol';
       swap.hidden = !s.self.hasRifle;
-      swap.textContent = t(s.self.rifle ? 'pistol' : 'rifle');
+      const other = s.self.rifle ? 'pistol' : 'rifle';
+      if (other !== shown) swap.replaceChildren(icon((shown = other)));
+      light.classList.toggle('on', s.self.flashlight);
       pick.hidden = !canPick;
       heal.hidden = !s.self.hasMed;
     },

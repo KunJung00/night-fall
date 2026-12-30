@@ -31,7 +31,7 @@ export const micEvents: { loud?: () => void; frame?: (bytes: Uint8Array) => void
 export const micOn = () => stream !== undefined;
 export const micDb = () => db;
 const baseline = () => Math.max(noise.minBaselineDb, settings.micBaselineDb ?? noise.minBaselineDb + 10);
-export const loudThreshold = () => Math.min(noise.maxThresholdDb, baseline() + noise.micOverBaselineDb);
+export const loudThreshold = () => Math.min(noise.maxThresholdDb, baseline() + noise.micOverBaselineDb - settings.micSensitivity);
 
 /** 0..1 โดย 1 = ดังพอเรียกผู้ฟัง */
 export const micLevel = () => Math.max(0, Math.min(1, 1 + (db - loudThreshold()) / 40));

@@ -1,5 +1,6 @@
 // ภาพผีเต็มจอ 3 แบบ วาดด้วยโค้ด ภาพนิ่งเด้งครั้งเดียว ไม่กะพริบ (SPEC 3.5)
 import { jumpscare } from '@game/shared/config.ts';
+import { t } from '../i18n/index.ts';
 
 const W = 640;
 const H = 800;
@@ -115,7 +116,9 @@ export function showScare(variant: number) {
   prepareScares();
   const overlay = document.createElement('div');
   overlay.className = 'scare';
-  overlay.append(faces![variant % faces!.length]);
+  const text = document.createElement('p');
+  text.textContent = t('scare');
+  overlay.append(faces![variant % faces!.length], text);
   document.body.append(overlay);
   overlay.firstElementChild!.animate(
     [{ transform: 'scale(.55)' }, { transform: 'scale(1.12)', offset: 0.14, easing: 'ease-out' }, { transform: 'scale(1.25)' }],

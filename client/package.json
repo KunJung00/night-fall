@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@babylonjs/core": "^9.40.0",
-    "@colyseus/sdk": "^0.18.11"
+    "@colyseus/sdk": "^0.18.11",
+    "@fontsource/barlow-condensed": "^6.0.2",
+    "@fontsource/kanit": "^6.0.2"
   }
 }

@@ -46,7 +46,13 @@ export function createWorld(canvas: HTMLCanvasElement) {
   const high = settings.quality === 'high';
   const realLights = high ? flashlight.realLightsOthers : 1;
   const engine = new Engine(canvas, high);
-  engine.setHardwareScalingLevel(high ? 1 : 1.35);
+  let resolution = 0;
+  const applyResolution = () => {
+    if (resolution === settings.resolution) return;
+    resolution = settings.resolution;
+    engine.setHardwareScalingLevel((high ? 1 : 1.35) / resolution);
+  };
+  applyResolution();
   // เผื่อ 3% ไม่ให้จอ 60 Hz ที่จังหวะคลาดเล็กน้อยโดนข้ามเฟรม ปรับได้ระหว่างเล่น
   let fps = -1;
   const limitFps = () => {
@@ -308,6 +314,7 @@ export function createWorld(canvas: HTMLCanvasElement) {
   addEventListener('resize', resize);
 
   scene.onBeforeRenderObservable.add(limitFps);
+  scene.onBeforeRenderObservable.add(applyResolution);
   scene.onBeforeRenderObservable.add(() => (flash.intensity *= Math.exp(-engine.getDeltaTime() / 28)));
 
   return {
