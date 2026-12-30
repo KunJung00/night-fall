@@ -1,0 +1,58 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; background: #05070a; color: #d8dee6; font-family: system-ui, "Noto Sans Thai", sans-serif; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#screen:not(:empty) { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5, 7, 10, 0.88); overflow: auto; padding: 16px; }
+.panel { display: flex; flex-direction: column; gap: 12px; width: min(420px, 100%); text-align: center; }
+.row { display: flex; gap: 8px; }
+.row > * { flex: 1; min-width: 0; }
+button, input { font: inherit; padding: 10px 14px; border-radius: 6px; border: 1px solid #39424e; background: #121821; color: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: 0.4; cursor: default; }
+.code { font-size: 2rem; letter-spacing: 0.3em; }
+.error { color: #ff8a80; }
+table { border-collapse: collapse; }
+td, th { padding: 4px 8px; border-bottom: 1px solid #222b36; }
+
+#hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 2px #000; }
+#hud > * { position: absolute; }
+.crosshair { left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #fff; opacity: 0.7; }
+.crosshair.hit { background: #ff5252; box-shadow: 0 0 0 4px rgba(255, 82, 82, 0.5); }
+.status { left: 16px; bottom: 16px; font-size: 1.1rem; }
+.top { left: 0; right: 0; top: 12px; text-align: center; }
+.hint { left: 0; right: 0; bottom: 72px; text-align: center; padding: 0 16px; }
+.hurt { inset: 0; box-shadow: inset 0 0 120px 40px rgba(180, 0, 0, 0.7); opacity: 0; transition: opacity 0.4s; }
+.hurt.on { opacity: 1; transition: none; }
+.newroom { right: 16px; bottom: 16px; pointer-events: auto; }
+
+[hidden] { display: none !important; }
+#screen { z-index: 5; }
+.small { font-size: 0.85rem; opacity: 0.7; }
+label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+input[type=range] { padding: 0; flex: 0 1 55%; }
+.players { display: flex; flex-direction: column; gap: 6px; max-height: 30vh; overflow: auto; }
+.meter, .noise b { display: block; height: 10px; border-radius: 5px; background: #1a222c; overflow: hidden; }
+.meter i, .noise i { display: block; height: 100%; width: 0; background: #7fa6c9; transition: width 60ms linear; }
+.meter { height: 16px; }
+.noise i.danger { background: #ff5252; }
+.noise { left: 16px; bottom: 48px; width: 180px; font-size: 0.8rem; }
+.prompt { left: 0; right: 0; top: 58%; text-align: center; }
+.menu { right: 12px; top: 12px; pointer-events: auto; }
+.scare { position: fixed; inset: 0; z-index: 7; display: grid; place-items: center; background: #000; pointer-events: none; overflow: hidden; }
+.scare canvas { height: 96vh; }
+
+#touch { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#touch > * { position: fixed; touch-action: none; }
+.stick { left: calc(28px + env(safe-area-inset-left)); bottom: 84px; width: 132px; height: 132px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.05); }
+.knob { position: absolute; left: 38px; top: 38px; width: 52px; height: 52px; border-radius: 50%; background: rgba(255, 255, 255, 0.28); pointer-events: none; }
+.tbtn { --s: 54px; width: var(--s); height: var(--s); border-radius: 50%; display: grid; place-items: center; font-size: 0.75rem; background: rgba(20, 28, 38, 0.6); border: 1px solid rgba(255, 255, 255, 0.25); }
+.tbtn.down, .tbtn.on { background: rgba(120, 150, 180, 0.6); }
+.tbtn.fire { --s: 84px; font-size: 2rem; right: 92px; bottom: 70px; }
+.tbtn.jump { right: 24px; bottom: 120px; }
+.tbtn.crouch { right: 24px; bottom: 56px; }
+.tbtn.reload { right: 186px; bottom: 56px; }
+.tbtn.light { right: 170px; bottom: 126px; }
+.tbtn.swap { right: 108px; bottom: 168px; }
+.tbtn.heal { right: 40px; bottom: 188px; }
+.tbtn.pick { --s: 64px; right: 45%; bottom: 90px; }
+#rotate { display: none; position: fixed; inset: 0; z-index: 6; background: #05070a; place-items: center; text-align: center; padding: 24px; }
+@media (orientation: portrait) { #rotate { display: grid; } }

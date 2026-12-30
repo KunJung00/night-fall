@@ -1,0 +1,15 @@
+{
+  "name": "@game/client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^9.40.0",
+    "@colyseus/sdk": "^0.18.11"
+  }
+}
