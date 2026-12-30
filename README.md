@@ -1,6 +1,6 @@
 # NIGHTFALL DEATHMATCH
 
-ดู `FEATURES.md` (มีอะไรบ้าง) และ `SPEC.md` (ทำอย่างไร)
+ดู `FEATURES.md` (มีอะไรบ้าง) `SPEC.md` (ทำอย่างไร) และ `DEPLOY.md` (ขึ้นโฮสต์)
 
 ## รัน
 

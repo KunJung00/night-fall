@@ -1,0 +1,10 @@
+# Cloudflare Pages
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: microphone=(self), camera=(), geolocation=()
+
+# ไฟล์ที่ Vite ใส่ hash ในชื่อ เก็บแคชยาวได้ (ภาพใน /assets ไม่มี hash จึงไม่รวม)
+/build/*
+  Cache-Control: public, max-age=31536000, immutable
