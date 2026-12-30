@@ -78,5 +78,7 @@
   "mic.test": "Talk normally, then try a shout. When the bar fills, it hears you.",
   "mic.loud": "Loud enough. It heard you.",
   "mic.done": "Ready",
-  "mic.again": "Calibrate again"
+  "mic.again": "Calibrate again",
+  "set.fps": "Frame rate: up to {count}",
+  "set.fpsScreen": "Frame rate: match display"
 }

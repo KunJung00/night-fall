@@ -102,6 +102,7 @@ export function showMic(done: () => void) {
 
 // เสียงแชทปรับดังเบาได้ แต่ปิดเงียบไม่ได้ (เจ้าของเกมกำหนด)
 const MIN_VOICE = 0.1;
+const FPS_CHOICES = [30, 60, 0];
 
 export interface InGame {
   players: { id: number; name: string }[];
@@ -125,6 +126,13 @@ export function showSettings({ close, game }: { close(): void; game?: InGame }) 
     slider('sensitivity', 0.1, 3),
     slider('volume', 0, 1),
     slider('voiceVolume', MIN_VOICE, 2),
+    h('button', {
+      textContent: settings.fps > 0 ? t('set.fps', { count: settings.fps }) : t('set.fpsScreen'),
+      onclick: () => {
+        saveSettings({ fps: FPS_CHOICES[(FPS_CHOICES.indexOf(settings.fps) + 1) % FPS_CHOICES.length] });
+        redraw();
+      },
+    }),
     !game && h('button', {
       textContent: t(settings.quality === 'high' ? 'set.high' : 'set.low'),
       onclick: () => {

@@ -6,6 +6,7 @@ const defaults = {
   volume: 0.8,
   voiceVolume: 1,
   quality: (coarse ? 'low' : 'high') as 'low' | 'high',
+  fps: coarse ? 60 : 0, // 0 = ตามรีเฟรชเรตของจอ
   mic: 'ask' as 'ask' | 'on' | 'off',
   micBaselineDb: null as number | null,
 };

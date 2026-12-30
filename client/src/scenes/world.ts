@@ -47,6 +47,14 @@ export function createWorld(canvas: HTMLCanvasElement) {
   const realLights = high ? flashlight.realLightsOthers : 1;
   const engine = new Engine(canvas, high);
   engine.setHardwareScalingLevel(high ? 1 : 1.35);
+  // เผื่อ 3% ไม่ให้จอ 60 Hz ที่จังหวะคลาดเล็กน้อยโดนข้ามเฟรม ปรับได้ระหว่างเล่น
+  let fps = -1;
+  const limitFps = () => {
+    if (fps === settings.fps) return;
+    fps = settings.fps;
+    engine.maxFPS = fps > 0 ? fps * 1.03 : undefined;
+  };
+  limitFps();
   const scene = new Scene(engine);
   const night = new Color3(0.012, 0.018, 0.03);
   scene.clearColor = new Color4(night.r, night.g, night.b, 1);
@@ -299,6 +307,7 @@ export function createWorld(canvas: HTMLCanvasElement) {
   const resize = () => engine.resize();
   addEventListener('resize', resize);
 
+  scene.onBeforeRenderObservable.add(limitFps);
   scene.onBeforeRenderObservable.add(() => (flash.intensity *= Math.exp(-engine.getDeltaTime() / 28)));
 
   return {
