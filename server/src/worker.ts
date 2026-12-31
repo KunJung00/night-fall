@@ -4,6 +4,10 @@ import { net, room as cfg } from '@game/shared/config.ts';
 import { frame, link, unframe } from '@game/shared/wire.ts';
 import { GameRoom, type Conn } from './rooms/GameRoom.ts';
 
+interface Env {
+  JOIN_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+}
+
 const directory = () => exports.Directory.getByName('main');
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(cfg.codeLength)), (n) => cfg.codeAlphabet[n % cfg.codeAlphabet.length]).join('');
 const codePattern = new RegExp(`^[${cfg.codeAlphabet}]{${cfg.codeLength}}$`);
@@ -116,12 +120,13 @@ export class RoomObject extends DurableObject {
       }
       if (!Array.isArray(parsed)) return;
       const [type, payload] = parsed;
+      if (typeof type !== 'string') return;
       if (type === 'ping') return conn.send('pong');
       if (type === 'leave') {
         this.seen.delete(socket);
         this.room?.leave(conn);
         socket.close(1000, 'left');
-      } else this.room?.message(conn, String(type), payload);
+      } else this.room?.message(conn, type, payload);
       this.settle();
     });
   }
@@ -164,12 +169,15 @@ export class RoomObject extends DurableObject {
 }
 
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname !== '/ws') return new Response('Not found', { status: 404 });
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
     const origin = request.headers.get('Origin');
-    if (origin && new URL(origin).host !== url.host) return new Response('Forbidden', { status: 403 });
+    if (origin && URL.parse(origin)?.host !== url.host) return new Response('Forbidden', { status: 403 });
+
+    const address = request.headers.get('CF-Connecting-IP');
+    if (address && env.JOIN_LIMIT && !(await env.JOIN_LIMIT.limit({ key: address })).success) return new Response('Too many requests', { status: 429 });
 
     const join = url.searchParams.get('join');
     let code = url.searchParams.get('code')?.toUpperCase() ?? '';
@@ -182,4 +190,4 @@ export default {
     // ผู้เล่นอยู่ไทย: ขอให้สร้างห้องใกล้เอเชียตะวันออกเฉียงใต้
     return exports.RoomObject.getByName(code, { locationHint: 'apac-se' }).fetch(new Request(url, request));
   },
-} satisfies ExportedHandler;
+} satisfies ExportedHandler<Env>;
