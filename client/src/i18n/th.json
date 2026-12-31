@@ -19,6 +19,7 @@
   "name": "ชื่อผู้เล่น",
   "namePlaceholder": "2–16 ตัวอักษร",
   "chooseMode": "เลือกโหมด",
+  "online": "ออนไลน์ {count} คน",
   "quickMatch": "จับคู่อัตโนมัติ",
   "quickMatchText": "หาห้องให้ทันที เริ่มเมื่อครบ {count} คน",
   "createRoom": "สร้างห้อง",

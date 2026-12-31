@@ -19,6 +19,7 @@
   "name": "Player name",
   "namePlaceholder": "2–16 characters",
   "chooseMode": "Choose a mode",
+  "online": "{count} online",
   "quickMatch": "Auto match",
   "quickMatchText": "Finds a room for you. Starts at {count} players.",
   "createRoom": "Create room",

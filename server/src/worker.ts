@@ -1,4 +1,4 @@
-// Worker ตัวเดียวบน Cloudflare: เสิร์ฟหน้าเว็บ (static assets) และรับ WebSocket ที่ /ws
+// Worker ตัวเดียวบน Cloudflare: เสิร์ฟหน้าเว็บ (static assets) และรับ WebSocket ที่ /ws (ห้อง) กับ /online (ตัวเลขคนออนไลน์)
 import { DurableObject, exports } from 'cloudflare:workers';
 import { net, room as cfg } from '@game/shared/config.ts';
 import { frame, link, unframe } from '@game/shared/wire.ts';
@@ -8,8 +8,11 @@ interface Env {
   JOIN_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 
+const presence = () => exports.Presence.getByName('main');
 const directory = () => exports.Directory.getByName('main');
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(cfg.codeLength)), (n) => cfg.codeAlphabet[n % cfg.codeAlphabet.length]).join('');
+const SWEEP = 60_000;
+const STALE = 150_000; // แท็บที่ซ่อนอยู่ ping ได้ราวนาทีละครั้ง จึงเผื่อไว้
 const codePattern = new RegExp(`^[${cfg.codeAlphabet}]{${cfg.codeLength}}$`);
 
 /** จับคู่อัตโนมัติ: จำรหัสห้องที่ยังรับคน */
@@ -32,6 +35,47 @@ export class Directory extends DurableObject {
 
   private async openCodes(): Promise<string[]> {
     return (await this.ctx.storage.get<string[]>('open')) ?? [];
+  }
+}
+
+/** นับคนที่เปิดเกมอยู่: หนึ่งหน้าเว็บหนึ่งสาย tag คือรหัสของเบราว์เซอร์ เปิดหลายแท็บจึงนับคนเดียว */
+export class Presence extends DurableObject {
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env as never);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const { 0: client, 1: socket } = new WebSocketPair();
+    this.ctx.acceptWebSocket(socket, [new URL(request.url).searchParams.get('id')!]);
+    socket.serializeAttachment(Date.now());
+    this.broadcast();
+    if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + SWEEP);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override webSocketMessage() {}
+  override webSocketClose(socket: WebSocket) {
+    this.broadcast(socket);
+  }
+  override webSocketError(socket: WebSocket) {
+    this.broadcast(socket);
+  }
+
+  /** เน็ตหลุดเงียบ ๆ ไม่มี close: ตัดสายที่ไม่ ping นานเกินไป */
+  override async alarm() {
+    for (const socket of this.ctx.getWebSockets()) {
+      const at = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime() ?? (socket.deserializeAttachment() as number);
+      if (Date.now() - at > STALE) socket.close(1001, 'silent');
+    }
+    this.broadcast();
+    if (this.ctx.getWebSockets().length) await this.ctx.storage.setAlarm(Date.now() + SWEEP);
+  }
+
+  private broadcast(leaving?: WebSocket) {
+    const open = this.ctx.getWebSockets().filter((s) => s !== leaving && s.readyState === WebSocket.OPEN);
+    const count = String(new Set(open.map((s) => this.ctx.getTags(s)[0])).size);
+    for (const socket of open) socket.send(count);
   }
 }
 
@@ -171,13 +215,19 @@ export class RoomObject extends DurableObject {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname !== '/ws') return new Response('Not found', { status: 404 });
+    if (url.pathname !== '/ws' && url.pathname !== '/online') return new Response('Not found', { status: 404 });
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
     const origin = request.headers.get('Origin');
     if (origin && URL.parse(origin)?.host !== url.host) return new Response('Forbidden', { status: 403 });
 
     const address = request.headers.get('CF-Connecting-IP');
     if (address && env.JOIN_LIMIT && !(await env.JOIN_LIMIT.limit({ key: address })).success) return new Response('Too many requests', { status: 429 });
+
+    if (url.pathname === '/online') {
+      const id = url.searchParams.get('id') ?? '';
+      if (!/^[\w-]{8,64}$/.test(id)) return new Response('Bad request', { status: 400 });
+      return presence().fetch(request);
+    }
 
     const join = url.searchParams.get('join');
     let code = url.searchParams.get('code')?.toUpperCase() ?? '';

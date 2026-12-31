@@ -1,6 +1,7 @@
 // โครงหน้าจอ: ฉากหลัง หมอก หัวเรื่อง และการเปลี่ยนหน้า
 import { play } from '../audio/engine.ts';
 import { t } from '../i18n/index.ts';
+import { watchOnline } from '../net/online.ts';
 import { button } from '../ui/components.ts';
 import { h } from '../ui/dom.ts';
 
@@ -19,7 +20,9 @@ interface Screen {
 const root = document.querySelector<HTMLElement>('#screen')!;
 const backdrops = h('div', { className: 'backdrops' });
 const stage = h('main', { className: 'stage' });
-root.append(backdrops, h('div', { className: 'fog' }, h('i'), h('i')), h('div', { className: 'shade' }), stage);
+const onlineText = h('span');
+const onlineBadge = h('p', { className: 'online', hidden: true }, h('i'), onlineText);
+root.append(backdrops, h('div', { className: 'fog' }, h('i'), h('i')), h('div', { className: 'shade' }), stage, onlineBadge);
 root.hidden = true;
 
 function setBackdrop(bg: Backdrop) {
@@ -34,11 +37,22 @@ function setBackdrop(bg: Backdrop) {
   } else old.forEach((o) => o.remove());
 }
 
+let online: number | undefined;
+function paintOnline() {
+  onlineBadge.hidden = online === undefined;
+  if (online !== undefined) onlineText.textContent = t('online', { count: online });
+}
+watchOnline((count) => {
+  online = count;
+  paintOnline();
+});
+
 export function showScreen(s: Screen) {
   const redraw = stage.dataset.name === s.name && !root.hidden;
   setBackdrop(s.bg);
   root.hidden = false;
   stage.dataset.name = s.name;
+  paintOnline(); // ภาษาอาจเพิ่งเปลี่ยน
   const foot = [s.back && button({ label: s.back.label ?? t('back'), icon: 'back', className: 'back', esc: true, onClick: s.back.onClick }), ...(s.footer ?? [])].filter((x): x is HTMLElement => !!x);
   stage.replaceChildren(
     ...[

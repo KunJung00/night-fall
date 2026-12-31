@@ -24,6 +24,11 @@
 .stage > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 .stage > footer > .back { margin-right: auto; }
 
+/* คนออนไลน์ มุมขวาบนของทุกหน้าเมนู */
+.online { position: absolute; top: var(--gutter-y); right: var(--gutter-x); display: flex; align-items: center; gap: 8px; padding: 5px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; font: 500 1.05rem var(--head); font-variant-numeric: tabular-nums; pointer-events: none; }
+.online[hidden] { display: none; }
+.online i { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+
 /* หน้าแรก */
 .logo { display: block; width: clamp(230px, min(44vw, 74vh), 600px); height: auto; }
 [data-name='main'] .content { justify-content: center; gap: clamp(12px, 3vh, 30px); }
