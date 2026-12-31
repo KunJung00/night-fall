@@ -12,7 +12,8 @@
     "build": "npm run typecheck && npm run build -w client",
     "deploy": "npm run typecheck && npm test && npm run deploy -w client",
     "typecheck": "tsc -p tsconfig.json && npm run types -w client && tsc -p server/tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "loadtest": "node scripts/loadtest.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

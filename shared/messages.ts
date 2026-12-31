@@ -1,4 +1,7 @@
 // รูปแบบข้อความระหว่างผู้เล่นกับเซิร์ฟเวอร์ (SPEC ข้อ 4.3)
+import type { Surface } from './surfaces.ts';
+import type { ModId, WeaponId } from './weapons.ts';
+
 export type Phase = 'WAITING' | 'COUNTDOWN' | 'PLAYING' | 'OVERTIME' | 'ENDED';
 
 export interface JoinOptions {
@@ -69,22 +72,31 @@ export interface DeathMessage {
   cause: 'player' | 'listener' | 'left';
 }
 
-export type WeaponName = 'pistol' | 'rifle';
+/** ช่องปืน: ปืนพกติดตัว หรือปืนยาวที่เก็บมา */
+export type WeaponSlot = 'sidearm' | 'primary';
+export type ItemKind = Exclude<WeaponId, 'pistol'> | ModId | 'med';
 
 export interface ItemEntry {
   id: number;
-  kind: 'rifle' | 'med';
+  kind: ItemKind;
   x: number;
   y: number;
   z: number;
 }
 
+export interface Impact {
+  at: [number, number, number];
+  normal: [number, number, number];
+  surface: Surface;
+}
+
 export interface ShotMessage {
-  id: number;
-  weapon: WeaponName;
-  x: number;
-  y: number;
-  z: number;
+  id: number; // 0 = อยู่ใกล้จุดตกแต่ไม่ได้ยินปืน จึงไม่บอกว่าใครยิง
+  weapon: WeaponId;
+  quiet: boolean; // ใส่ที่เก็บเสียง
+  from: [number, number, number] | null; // ระดับตาของคนยิง
+  end: [number, number, number];
+  impacts: Impact[];
 }
 
 export interface JumpscareMessage {

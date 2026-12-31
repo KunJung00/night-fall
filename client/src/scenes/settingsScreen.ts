@@ -100,7 +100,7 @@ const KEYBOARD: [string, Key][] = [
   ['W A S D', 'key.move'], ['Shift', 'key.sprint'], ['C / Ctrl', 'key.crouch'], ['Space', 'key.jump'], ['R', 'key.reload'],
   ['F', 'key.light'], ['E', 'key.pickup'], ['H', 'key.heal'], ['1 / 2', 'key.swap'], ['Esc / Tab', 'key.menu'],
 ];
-const MOUSE: [Key, Key][] = [['mouse.move', 'key.look'], ['mouse.left', 'key.fire'], ['mouse.hold', 'key.auto']];
+const MOUSE: [Key, Key][] = [['mouse.move', 'key.look'], ['mouse.left', 'key.fire'], ['mouse.hold', 'key.auto'], ['mouse.right', 'key.aim']];
 const TOUCH: [Key, Key][] = [['touch.stick', 'key.move'], ['touch.push', 'key.sprint'], ['touch.drag', 'key.look'], ['touch.fire', 'key.fireAim'], ['touch.buttons', 'key.others']];
 
 /** ตารางปุ่มทั้งสามแบบ แบบที่ตรงกับเครื่องนี้ขึ้นก่อน */

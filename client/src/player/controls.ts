@@ -1,4 +1,5 @@
 import { Button } from '@game/shared/movement.ts';
+import type { WeaponSlot } from '@game/shared/messages.ts';
 import { settings } from '../settings.ts';
 
 const KEYS: Record<string, number> = {
@@ -19,7 +20,7 @@ export interface Actions {
   flashlight(): void;
   pickup(): void;
   heal(): void;
-  weapon(name: 'pistol' | 'rifle'): void;
+  weapon(slot: WeaponSlot): void;
   menu(): void;
   cycle(step: 1 | -1): void; // สลับคนที่ดูหลังตาย
 }
@@ -30,6 +31,7 @@ export function createControls(canvas: HTMLCanvasElement, actions: Actions) {
   const abort = new AbortController();
   const options = { signal: abort.signal };
   let held = false; // กดยิงค้าง
+  let aiming = false; // คลิกขวาค้าง
   let extra = 0; // ปุ่มจากจอสัมผัส
   let aimScale = 1;
   let paused = false; // เมนูเปิดอยู่: ไม่รับปุ่มเล่น
@@ -51,13 +53,14 @@ export function createControls(canvas: HTMLCanvasElement, actions: Actions) {
     if (e.code === 'KeyF') actions.flashlight();
     if (e.code === 'KeyE') actions.pickup();
     if (e.code === 'KeyH') actions.heal();
-    if (e.code === 'Digit1') actions.weapon('pistol');
-    if (e.code === 'Digit2') actions.weapon('rifle');
+    if (e.code === 'Digit1') actions.weapon('sidearm');
+    if (e.code === 'Digit2') actions.weapon('primary');
   }, options);
   addEventListener('keyup', (e) => down.delete(e.code), options);
   const letGo = () => {
     down.clear();
     held = false;
+    aiming = false;
   };
   addEventListener('blur', letGo, options);
   // Esc ปลดเมาส์โดยเบราว์เซอร์ไม่ส่ง keydown มาให้ จึงเปิดเมนูจากตรงนี้
@@ -72,13 +75,20 @@ export function createControls(canvas: HTMLCanvasElement, actions: Actions) {
   };
   // ล็อกเมาส์ไม่ได้ (เบราว์เซอร์ในแอป จอสัมผัส): กดค้างแล้วลากเพื่อหัน คลิกโดยไม่ลากคือยิง (จอสัมผัสมีปุ่มยิงแยก)
   let drag: { id: number; x: number; y: number; moved: number } | undefined;
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault(), options);
+  // กดปุ่มที่สองขณะปุ่มแรกค้างอยู่จะมาเป็น pointermove ไม่ใช่ pointerdown จึงดูจาก buttons ทุกครั้ง
+  const syncButtons = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse' || !locked() || paused || spectating) return;
+    const fire = (e.buttons & 1) !== 0;
+    if (fire && !held) actions.fire();
+    held = fire;
+    aiming = (e.buttons & 2) !== 0;
+  };
+  for (const type of ['pointerdown', 'pointermove', 'pointerup'] as const) addEventListener(type, syncButtons, options);
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || paused) return;
     if (spectating) return actions.cycle(1);
-    if (locked()) {
-      held = true;
-      return actions.fire();
-    }
+    if (locked()) return; // syncButtons จัดการ
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
     // บางเบราว์เซอร์คืน promise ที่ reject บางที่ไม่คืนอะไร
     if (e.pointerType === 'mouse') lock();
@@ -93,7 +103,6 @@ export function createControls(canvas: HTMLCanvasElement, actions: Actions) {
     turn(dx, dy, 0.005, e.pointerType === 'touch');
   }, options);
   addEventListener('pointerup', (e) => {
-    if (e.pointerType === 'mouse') held = false;
     if (drag?.id !== e.pointerId) return;
     if (!locked() && drag.moved < 6 && e.pointerType === 'mouse') actions.fire();
     drag = undefined;
@@ -124,7 +133,7 @@ export function createControls(canvas: HTMLCanvasElement, actions: Actions) {
       letGo();
       if (locked()) document.exitPointerLock();
     },
-    buttons: () => paused ? 0 : [...down].reduce((mask, code) => mask | (KEYS[code] ?? 0), extra),
+    buttons: () => paused ? 0 : [...down].reduce((mask, code) => mask | (KEYS[code] ?? 0), extra | (aiming ? Button.aim : 0)),
     dispose() {
       abort.abort();
       if (locked()) document.exitPointerLock();

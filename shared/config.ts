@@ -23,6 +23,7 @@ export const net = {
   interpolationMs: 100,
   maxRewindMs: 200,
   interestRadius: 60,
+  inputBatch: 2, // รวม input ต่อข้อความ: โฮสต์คิดโควตาตามจำนวนข้อความขาเข้า
   wakingNoticeSec: 3,
 };
 
@@ -40,19 +41,24 @@ export const movement = {
   crouchHeight: 1.1,
   eyeHeight: 1.55,
   crouchEyeHeight: 0.95,
+  stepHeight: 0.3, // ก้าวขึ้นได้เอง
+  accel: 40, // ม./วินาที² ถึงความเร็วเดินใน ~0.09 วินาที
+  friction: 32,
+  airAccel: 8,
+  aimSpeed: 0.6, // ตัวคูณความเร็วขณะเล็ง
 };
 
 export const combat = {
   maxHp: 100,
   range: 60,
-  weapons: {
-    pistol: { damage: 15, rpm: 300, mag: 12, reserve: Infinity, reloadSec: 1.5 },
-    rifle: { damage: 12, rpm: 600, mag: 30, reserve: 60, reloadSec: 2.4 },
-  },
+  sprintOutSec: 0.15, // หยุดวิ่งแล้วต้องรอเท่านี้จึงยิงได้
+  // ตัวเลขปืนอยู่ที่ weapons.ts พื้นผิวอยู่ที่ surfaces.ts
 };
 
 export const items = {
   rifleCount: 4,
+  smgCount: 3,
+  modCount: 2, // ต่อชนิดของแต่งปืน
   medCount: 6,
   medHeal: 40,
   medUseSec: 3,
@@ -78,8 +84,6 @@ export const noise = {
   minBaselineDb: -50, // ห้องเงียบมากหรือไม่ได้พูดตอนปรับระดับ
   maxThresholdDb: -8, // ไมค์ดังมากก็ยังต้องร้องถึงได้
   meterMax: 100,
-  pistolShot: 12,
-  rifleShot: 8,
   sprintPerSec: 6,
   decayPerSec: 10,
 };

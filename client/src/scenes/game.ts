@@ -2,14 +2,16 @@ import type { Room } from '../net/connection.ts';
 import { combat, flashlight, items as itemCfg, match as rules, movement, net, voice as voiceCfg } from '@game/shared/config.ts';
 import { lookDirection, rayPlayer, rayWorld } from '@game/shared/combat.ts';
 import { map } from '@game/shared/map.ts';
-import { ClientMessage, type DeathMessage, type ItemEntry, type ServerMessages } from '@game/shared/messages.ts';
-import { FIXED_DT, stepMovement, type Input, type MoveState } from '@game/shared/movement.ts';
+import { ClientMessage, type DeathMessage, type ItemEntry, type ServerMessages, type WeaponSlot } from '@game/shared/messages.ts';
+import { Button, FIXED_DT, sprinted, stepMovement, surfaceUnder, type Input, type MoveState } from '@game/shared/movement.ts';
 import { decodeSnapshot, type OtherSnapshot, type Snapshot } from '@game/shared/snapshot.ts';
+import { modBit, modIds, spreadOf, statsOf, weapons, type ModId } from '@game/shared/weapons.ts';
 import { on } from '../net/connection.ts';
 import { sample } from '../net/interpolation.ts';
 import { createControls } from '../player/controls.ts';
+import { Gun } from '../player/gun.ts';
 import { createTouch } from '../player/touch.ts';
-import { play, setEar, startAmbience, unlockAudio } from '../audio/engine.ts';
+import { play, playCasing, playImpact, playShot, playStep, setEar, startAmbience, unlockAudio } from '../audio/engine.ts';
 import { ignoreLoudFor, micEvents, micLevel, micOn } from '../audio/mic.ts';
 import { createVoice } from '../audio/voice.ts';
 import { showScare } from '../horror/jumpscare.ts';
@@ -17,7 +19,10 @@ import { isTouch } from '../settings.ts';
 import { createHud } from '../ui/hud.ts';
 import { toast } from '../ui/overlay.ts';
 import { t } from '../i18n/index.ts';
-import { createWorld } from './world.ts';
+import { createWorld, HIP_FOV } from './world.ts';
+
+const SPRINT_OUT = Math.round(combat.sprintOutSec * net.tickRate); // กติกาเดียวกับเซิร์ฟเวอร์ (match.ts)
+const isMod = (kind: string): kind is ModId => (modIds as readonly string[]).includes(kind);
 
 export interface GameActions {
   /** เปิดเมนูพัก เกมยังเดินต่อ ปิดด้วย resume() */
@@ -70,42 +75,66 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
   let seq = 0;
   let renderTick = 0;
   let debt = 0;
-  let nextShotAt = 0;
+  const gun = new Gun();
+  let batch: Input[] = [];
+  let sprintSeq = -Infinity;
+  let sent: number[] = []; // seq ของนัดที่เซิร์ฟเวอร์ยังไม่นับ ใช้หักกระสุนล่วงหน้า
+  let busyUntil = 0; // รอเซิร์ฟเวอร์ยืนยันรีโหลดหรือสลับปืน
+  let lastPitch = 0;
+  let eyeY: number | undefined; // ความสูงตาแบบนุ่ม: ขึ้นบันไดและย่อไม่กระตุก
   let watching = 0;
 
   const nearestItem = () => {
     if (!latest || !predicted) return null;
     const me = latest.self;
     const at = predicted;
-    const usable = (i: ItemEntry) => (i.kind === 'med' ? !me.hasMed : !me.hasRifle || me.reserve < combat.weapons.rifle.reserve);
+    const usable = (i: ItemEntry) =>
+      i.kind === 'med' ? !me.hasMed
+      : isMod(i.kind) ? !(me.mods & modBit(i.kind))
+      : i.kind !== me.primary || me.reserve < weapons[i.kind].reserve;
     const distance = (i: ItemEntry) => Math.hypot(i.x - at.x, i.y - at.y, i.z - at.z);
     return items.filter((i) => usable(i) && distance(i) <= itemCfg.pickupRadius).sort((a, b) => distance(a) - distance(b))[0] ?? null;
   };
 
+  const flushInputs = () => {
+    if (batch.length > 0) room.send(ClientMessage.input, batch);
+    batch = [];
+  };
+  const ammoLeft = () => (latest ? latest.self.ammo - sent.length : 0);
+
+  /** ยิงหนึ่งนัด: แสดงผลทันที ส่วนการโดนรอเซิร์ฟเวอร์ */
+  function shoot(now: number) {
+    const me = latest!.self;
+    const stats = statsOf(me.weapon, me.mods);
+    flushInputs(); // เซิร์ฟเวอร์ต้องเดินถึง seq นี้ก่อนคิดนัดนี้
+    room.send(ClientMessage.fire, { seq, renderTick: Math.round(renderTick), yaw: controls.look.yaw + gun.yaw, pitch: aimPitch() });
+    sent.push(seq);
+    playShot(me.weapon, !stats.flash, null, stats.hearRadius);
+    ignoreLoudFor(250);
+    gun.shot(now, stats);
+    world.kick();
+    const muzzle = world.ownMuzzle(me.weapon);
+    if (stats.flash) world.muzzleFlash(muzzle.x, muzzle.y, muzzle.z);
+    world.effects.casing(muzzle.x, muzzle.y, muzzle.z, controls.look.yaw, predicted!.y);
+    playCasing(surfaceUnder(predicted!, map));
+  }
+  const aimPitch = () => Math.max(-1.5, Math.min(1.5, controls.look.pitch + gun.pitch));
+
   const handlers = {
     fire() {
       const me = latest?.self;
-      if (!me?.alive) return;
-      if (performance.now() < nextShotAt || me.reloading || me.healing) return;
-      if (me.ammo === 0) {
-        nextShotAt = performance.now() + 300;
-        play('empty');
-        return handlers.reload();
-      }
-      const weapon = me.rifle ? 'rifle' : 'pistol';
-      nextShotAt = performance.now() + 60_000 / combat.weapons[weapon].rpm;
-      const { yaw, pitch } = controls.look;
-      room.send(ClientMessage.fire, { seq, renderTick: Math.round(renderTick), yaw, pitch });
-      play(weapon, 0.8);
-      ignoreLoudFor(250);
-      world.kick();
-      const dir = lookDirection(yaw, pitch);
-      if (predicted) world.muzzleFlash(predicted.x + dir.x, predicted.y + movement.eyeHeight + dir.y, predicted.z + dir.z);
+      if (!me?.alive || me.healing) return;
+      if (ammoLeft() > 0) return gun.press(performance.now());
+      if (me.reloading || performance.now() < busyUntil) return;
+      play('empty');
+      handlers.reload();
     },
     reload() {
       const me = latest?.self;
-      if (!me?.alive || me.reloading || me.ammo === combat.weapons[me.rifle ? 'rifle' : 'pistol'].mag || (me.rifle && me.reserve === 0)) return;
+      if (!me?.alive || me.reloading || performance.now() < busyUntil) return;
+      if (ammoLeft() >= statsOf(me.weapon, me.mods).mag || (me.weapon === me.primary && me.reserve === 0)) return;
       room.send(ClientMessage.reload);
+      busyUntil = performance.now() + 250;
       play('reload');
     },
     flashlight() {
@@ -114,7 +143,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     },
     pickup: () => nearestItem() && room.send(ClientMessage.pickup),
     heal: () => room.send(ClientMessage.heal),
-    weapon: (name: 'pistol' | 'rifle') => room.send(ClientMessage.switchWeapon, name),
+    weapon: (slot: WeaponSlot) => room.send(ClientMessage.switchWeapon, slot),
     menu: openMenu,
     cycle,
   };
@@ -126,8 +155,22 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     world.drawItems(list);
   });
   on(room, 'shot', (m) => {
-    play(m.weapon, 1, { x: m.x, z: m.z, full: 4, silent: net.interestRadius });
-    world.muzzleFlash(m.x, m.y + movement.eyeHeight, m.z);
+    const own = m.id === myId;
+    if (own && latest?.self.alive) {
+      const muzzle = world.ownMuzzle(m.weapon);
+      world.effects.tracer(muzzle.x, muzzle.y, muzzle.z, m.end);
+    } else if (m.from) {
+      const [x, y, z] = m.from;
+      playShot(m.weapon, m.quiet, { x, y, z }, m.quiet ? statsOf(m.weapon, modBit('suppressor')).hearRadius : weapons[m.weapon].hearRadius);
+      if (!m.quiet) {
+        world.muzzleFlash(x, y, z);
+        world.effects.tracer(x, y - 0.15, z, m.end);
+      }
+    }
+    for (const i of m.impacts) {
+      world.effects.impact(i);
+      playImpact(i.surface, ...i.at);
+    }
   });
   on(room, 'jumpscare', (m) => {
     showScare(m.variant);
@@ -148,8 +191,9 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     const sprinting = moved / Math.max(dt, 1e-3) > movement.walkSpeed * 1.2;
     if (s.walked < (sprinting ? 2.1 : 1.5)) return;
     s.walked = 0;
-    if (own) play('step', sprinting ? 0.5 : 0.25);
-    else play('step', sprinting ? 1 : 0.6, { x: at.x, z: at.z, full: 1, silent: sprinting ? 22 : 12 });
+    const surface = surfaceUnder(at, map);
+    if (own) playStep(surface, sprinting ? 0.5 : 0.25);
+    else playStep(surface, sprinting ? 1 : 0.6, { x: at.x, y: at.y + 0.3, z: at.z, full: 1, silent: sprinting ? 22 : 12 });
   }
 
   let breathAt = 0;
@@ -157,7 +201,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
   function listenerSounds(l: Snapshot['listener']) {
     if (!l) return;
     const now = performance.now();
-    const at = { x: l.x, z: l.z, full: 2, silent: 26 };
+    const at = { x: l.x, y: l.y + 2, z: l.z, full: 2, silent: 26 };
     if (now > breathAt) {
       breathAt = now + (l.chasing ? 900 : 2300);
       play('breath', l.chasing ? 1.6 : 1.1, at);
@@ -171,8 +215,8 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
   /** เป้าอยู่บนคนที่มองเห็นได้จริงเท่านั้น จึงไม่เผยคนที่ซ่อนในความมืด */
   function aimingAtVisible(me: MoveState, others: OtherSnapshot[], torch: boolean): boolean {
     const origin = { x: me.x, y: me.y + (me.crouching ? movement.crouchEyeHeight : movement.eyeHeight), z: me.z };
-    const dir = lookDirection(controls.look.yaw, controls.look.pitch);
-    const wall = rayWorld(origin, dir, map);
+    const dir = lookDirection(controls.look.yaw + gun.yaw, aimPitch());
+    const wall = rayWorld(origin, dir, map, net.interestRadius);
     return others.some((p) => {
       if (!p.alive) return false;
       const d = rayPlayer(origin, dir, p, p.crouching);
@@ -184,7 +228,15 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     const s = decodeSnapshot(bytes);
     // ไม่ใช้ไมค์: มาตรวัดเต็มแล้วเซิร์ฟเวอร์รีเซ็ตเป็น 0 = เรียกผู้ฟังแล้ว
     if (!micOn() && s.self.alive && latest && latest.self.noise > 60 && s.self.noise < 5) loudWarning();
+    if (latest && latest.self.weapon !== s.self.weapon) {
+      gun.reset();
+      gun.delay(performance.now(), weapons[s.self.weapon].equipSec * 1000);
+      play('bolt', 0.6);
+      sent = [];
+      busyUntil = 0;
+    }
     latest = s;
+    sent = sent.filter((shot) => shot > s.ack);
     buffer.push(s);
     if (buffer.length > net.snapshotRate) buffer.shift();
     // แก้ตามเซิร์ฟเวอร์ แล้วเล่นปุ่มที่เซิร์ฟเวอร์ยังไม่ได้รับซ้ำ
@@ -200,6 +252,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     }
   });
   on(room, 'hit', (m) => {
+    if (m.target !== myId) world.flinch(m.target);
     if (m.shooter === myId) {
       hud.flashHit();
       play('hit');
@@ -223,17 +276,27 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     const dt = Math.min(world.engine.getDeltaTime() / 1000, 0.25);
     if (!latest || !predicted || !previous) return world.scene.render();
     const me = latest.self;
+    const now = performance.now();
+    const stats = statsOf(me.weapon, me.mods);
+    const trigger = controls.firing() && ammoLeft() > 0;
+    // แรงดีดหักกับการลากเมาส์ลงของผู้เล่นก่อน
+    controls.look.pitch -= gun.absorb(controls.look.pitch - lastPitch);
+    lastPitch = controls.look.pitch;
 
     debt += dt;
     while (debt >= FIXED_DT) {
       debt -= FIXED_DT;
       if (!me.alive) continue;
-      const input: Input = { seq: ++seq, buttons: controls.buttons(), yaw: controls.look.yaw, pitch: controls.look.pitch };
-      room.send(ClientMessage.input, input);
+      let buttons = controls.buttons();
+      if (gun.wants(now, { trigger, stats })) buttons &= ~Button.sprint; // อยากยิง = หยุดวิ่งให้เอง
+      const input: Input = { seq: ++seq, buttons, yaw: controls.look.yaw + gun.yaw, pitch: aimPitch() };
+      batch.push(input);
+      if (batch.length >= net.inputBatch) flushInputs();
       pending.push(input);
       if (pending.length > net.tickRate * 2) pending.shift();
       previous = predicted;
       predicted = stepMovement(predicted, input, map);
+      if (sprinted(previous, predicted)) sprintSeq = seq;
     }
 
     // ดูผู้เล่นอื่นช้ากว่าเซิร์ฟเวอร์ 100 ms เพื่อความลื่น
@@ -242,38 +305,56 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     renderTick += (target - renderTick) * Math.min(1, dt * 2);
     const { others, listener } = sample(buffer, renderTick);
     seen = others;
-    if (me.alive && me.rifle && controls.firing()) handlers.fire(); // ไรเฟิลยิงต่อเนื่อง
+    if (me.alive) {
+      const busy = me.reloading || me.healing || now < busyUntil;
+      const aiming = !busy && (controls.buttons() & Button.aim) !== 0;
+      if (gun.update(dt, now, { stats, trigger, aiming, blocked: busy || ammoLeft() <= 0 || seq - sprintSeq < SPRINT_OUT })) shoot(now);
+      if (controls.firing() && stats.auto && ammoLeft() <= 0 && !busy) handlers.reload(); // กดค้างจนหมดแม็ก
+    }
 
+    let gap = 0;
     let watched: (typeof others)[number] | undefined;
     if (me.alive) {
       const k = debt / FIXED_DT;
       const at = (axis: 'x' | 'y' | 'z') => previous![axis] + (predicted![axis] - previous![axis]) * k;
       const eye = predicted.crouching ? movement.crouchEyeHeight : movement.eyeHeight;
       const here = { x: at('x'), y: at('y'), z: at('z'), crouching: predicted.crouching };
-      world.setView(here.x, here.y + eye, here.z, controls.look.yaw, controls.look.pitch, me.flashlight);
-      setEar(here.x, here.z, controls.look.yaw);
+      // ลอยอยู่ให้ตาตามตัวทันที อยู่บนพื้นค่อยเกลี่ย
+      const wantY = here.y + eye;
+      eyeY = eyeY === undefined || predicted.vy !== 0 ? wantY : eyeY + (wantY - eyeY) * (1 - Math.exp(-dt * 20));
+      const yaw = controls.look.yaw + gun.yaw;
+      const pitch = aimPitch();
+      const smooth = gun.aim * gun.aim * (3 - 2 * gun.aim);
+      const fov = HIP_FOV + (stats.adsFov - HIP_FOV) * smooth;
+      const zoom = Math.tan(fov / 2) / Math.tan(HIP_FOV / 2);
+      setEar(here.x, eyeY, here.z, yaw);
       footsteps(myId, here, dt, true);
-      const speed = Math.hypot(predicted.x - previous.x, predicted.z - previous.z) / FIXED_DT;
-      world.drawHand(true, me.rifle, me.reloading || me.healing, speed, dt);
-      if (touch) controls.setAimScale(aimingAtVisible(predicted, others, me.flashlight) ? 0.5 : 1);
+      const speed = Math.hypot(predicted.vx, predicted.vz);
+      const room = rayWorld({ x: here.x, y: eyeY, z: here.z }, lookDirection(yaw, pitch), map, 1);
+      world.setView(here.x, eyeY, here.z, yaw, pitch, me.flashlight, fov);
+      world.drawHand({ weapon: me.weapon, suppressed: (me.mods & modBit('suppressor')) !== 0, busy: me.reloading || me.healing, aim: smooth, speed, room }, dt);
+      const cone = spreadOf(stats, { aim: gun.aim, speed, airborne: predicted.vy !== 0, crouching: predicted.crouching, bloom: gun.bloom });
+      gap = (Math.tan((cone * Math.PI) / 180) / Math.tan(fov / 2)) * (innerHeight / 2);
+      controls.setAimScale(zoom * (touch && aimingAtVisible(predicted, others, me.flashlight) ? 0.5 : 1));
     } else {
-      world.drawHand(false, false, false, 0, dt);
+      world.drawHand(null, dt);
       // หลังตาย: มุมมองผู้รอดเท่านั้น (SPEC 3.10)
       const alive = others.filter((p) => p.alive);
       watched = alive[((watching % alive.length) + alive.length) % alive.length];
       if (watched) {
         const eye = watched.crouching ? movement.crouchEyeHeight : movement.eyeHeight;
         world.setView(watched.x, watched.y + eye, watched.z, watched.yaw, watched.pitch, watched.flashlight);
-        setEar(watched.x, watched.z, watched.yaw);
+        setEar(watched.x, watched.y + eye, watched.z, watched.yaw);
       }
     }
     for (const p of others) if (p.alive) footsteps(p.id, p, dt, p.id === watched?.id);
     world.drawOthers(others, watched?.id ?? null, dt);
     world.drawListener(listener, dt);
     listenerSounds(listener);
+    world.effects.update(dt);
     const pick = nearestItem();
     touch?.update(latest, !!pick);
-    hud.update(latest, { locked: controls.locked(), watching: watched && names.get(watched.id), mic: micOn() ? micLevel() : null, canPick: pick?.kind ?? null });
+    hud.update(latest, { locked: controls.locked(), watching: watched && names.get(watched.id), mic: micOn() ? micLevel() : null, canPick: pick?.kind ?? null, gap, aim: gun.aim });
     world.scene.render();
   });
 

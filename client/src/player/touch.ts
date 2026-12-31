@@ -12,7 +12,8 @@ export function createTouch(controls: ReturnType<typeof createControls>, actions
   let stick = 0;
   let crouch = false;
   let jump = 0;
-  const apply = () => controls.setExtra(stick | (crouch ? Button.crouch : 0) | jump);
+  let aiming = false;
+  const apply = () => controls.setExtra(stick | (crouch ? Button.crouch : 0) | jump | (aiming ? Button.aim : 0));
 
   const knob = h('div', { className: 'knob' });
   const base = h('div', { className: 'stick' }, knob);
@@ -99,13 +100,18 @@ export function createTouch(controls: ReturnType<typeof createControls>, actions
     jump = 0;
     apply();
   });
-  let holding: 'pistol' | 'rifle' = 'pistol';
-  const swap = button('swap', 'rifle', t('btn.swap'), () => actions.weapon(holding === 'rifle' ? 'pistol' : 'rifle'));
+  const aimButton = button('aim', 'target', t('btn.aim'), () => {
+    aiming = !aiming;
+    aimButton.classList.toggle('on', aiming);
+    apply();
+  });
+  let sidearm = true;
+  const swap = button('swap', 'rifle', t('btn.swap'), () => actions.weapon(sidearm ? 'primary' : 'sidearm'));
   const pick = button('pick', 'hand', t('btn.pickup'), actions.pickup);
   const heal = button('heal', 'med', t('btn.heal'), actions.heal);
   const light = button('light', 'flashlight', t('btn.light'), actions.flashlight);
   const root = h('div', { id: 'touch' },
-    base, fire, crouchButton, jumpButton, swap, pick, heal,
+    base, fire, aimButton, crouchButton, jumpButton, swap, pick, heal,
     button('reload', 'reload', t('btn.reload'), actions.reload),
     light,
   );
@@ -117,9 +123,9 @@ export function createTouch(controls: ReturnType<typeof createControls>, actions
     cover: (on: boolean) => (covered = on),
     update(s: Snapshot, canPick: boolean) {
       root.hidden = covered || !s.self.alive;
-      holding = s.self.rifle ? 'rifle' : 'pistol';
-      swap.hidden = !s.self.hasRifle;
-      const other = s.self.rifle ? 'pistol' : 'rifle';
+      sidearm = s.self.weapon === 'pistol';
+      swap.hidden = !s.self.primary;
+      const other = sidearm ? (s.self.primary ?? 'rifle') : 'pistol';
       if (other !== shown) swap.replaceChildren(icon((shown = other)));
       light.classList.toggle('on', s.self.flashlight);
       pick.hidden = !canPick;

@@ -1,5 +1,6 @@
 // Snapshot แบบ binary (SPEC 4.4: เฉลี่ยไม่เกิน 250 ไบต์)
 import type { MoveState } from './movement.ts';
+import { weaponIds, type WeaponId } from './weapons.ts';
 
 export interface SelfSnapshot extends MoveState {
   hp: number;
@@ -7,11 +8,12 @@ export interface SelfSnapshot extends MoveState {
   alive: boolean;
   reloading: boolean;
   flashlight: boolean;
-  rifle: boolean; // ถือไรเฟิลอยู่ในมือ
-  hasRifle: boolean;
+  weapon: WeaponId; // ถืออยู่ในมือ
+  primary: WeaponId | null; // ปืนยาวที่มี
+  mods: number; // บิตของแต่งปืน (weapons.ts)
   hasMed: boolean;
   healing: boolean;
-  reserve: number; // กระสุนสำรองของไรเฟิล
+  reserve: number; // กระสุนสำรองของปืนยาว
   noise: number; // 0..100 ใช้เมื่อไม่มีไมค์
 }
 
@@ -25,11 +27,12 @@ export interface OtherSnapshot {
   alive: boolean;
   crouching: boolean;
   flashlight: boolean;
-  rifle: boolean;
+  weapon: WeaponId;
 }
 
 export interface ListenerSnapshot {
   x: number;
+  y: number;
   z: number;
   yaw: number;
   chasing: boolean;
@@ -46,8 +49,8 @@ export interface Snapshot {
   listener: ListenerSnapshot | null;
 }
 
-const HEADER = 37;
-const LISTENER = 7;
+const HEADER = 46;
+const LISTENER = 9;
 const PER_OTHER = 11;
 const TAU = Math.PI * 2;
 
@@ -72,14 +75,18 @@ export function encodeSnapshot(s: Snapshot): Uint8Array {
   v.setUint8(32, me.hp);
   v.setUint8(33, me.ammo);
   const l = s.listener;
-  v.setUint8(34, bits(!!l, me.rifle, me.hasRifle, me.hasMed, me.healing));
+  v.setUint8(34, bits(!!l, me.hasMed, me.healing));
   v.setUint8(35, me.reserve);
   v.setUint8(36, Math.round(me.noise));
+  v.setFloat32(37, me.vx);
+  v.setFloat32(41, me.vz);
+  v.setUint8(45, weaponIds.indexOf(me.weapon) | ((me.primary ? weaponIds.indexOf(me.primary) : 0) << 2) | (me.mods << 4));
   if (l) {
     v.setInt16(HEADER, Math.round(l.x * 100));
     v.setInt16(HEADER + 2, Math.round(l.z * 100));
     v.setUint16(HEADER + 4, packYaw(l.yaw));
     v.setUint8(HEADER + 6, bits(l.chasing, l.moving));
+    v.setInt16(HEADER + 7, Math.round(l.y * 100));
   }
   const start = HEADER + (l ? LISTENER : 0);
   s.others.forEach((p, i) => {
@@ -90,7 +97,7 @@ export function encodeSnapshot(s: Snapshot): Uint8Array {
     v.setInt16(at + 5, Math.round(p.z * 100));
     v.setUint16(at + 7, packYaw(p.yaw));
     v.setInt8(at + 9, Math.round((p.pitch / (Math.PI / 2)) * 127));
-    v.setUint8(at + 10, bits(p.alive, p.crouching, p.flashlight, p.rifle));
+    v.setUint8(at + 10, bits(p.alive, p.crouching, p.flashlight) | (weaponIds.indexOf(p.weapon) << 3));
   });
   return bytes;
 }
@@ -99,6 +106,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const flags = v.getUint8(31);
   const gear = v.getUint8(34);
+  const guns = v.getUint8(45);
   const hasListener = bit(gear, 0);
   const others: OtherSnapshot[] = [];
   for (let at = HEADER + (hasListener ? LISTENER : 0); at < bytes.byteLength; at += PER_OTHER) {
@@ -113,7 +121,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
       alive: bit(f, 0),
       crouching: bit(f, 1),
       flashlight: bit(f, 2),
-      rifle: bit(f, 3),
+      weapon: weaponIds[(f >> 3) & 3],
     });
   }
   return {
@@ -134,10 +142,13 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
       reloading: bit(flags, 4),
       hp: v.getUint8(32),
       ammo: v.getUint8(33),
-      rifle: bit(gear, 1),
-      hasRifle: bit(gear, 2),
-      hasMed: bit(gear, 3),
-      healing: bit(gear, 4),
+      vx: v.getFloat32(37),
+      vz: v.getFloat32(41),
+      weapon: weaponIds[guns & 3],
+      primary: (guns >> 2) & 3 ? weaponIds[(guns >> 2) & 3] : null,
+      mods: guns >> 4,
+      hasMed: bit(gear, 1),
+      healing: bit(gear, 2),
       reserve: v.getUint8(35),
       noise: v.getUint8(36),
     },
@@ -145,6 +156,7 @@ export function decodeSnapshot(bytes: Uint8Array): Snapshot {
     listener: hasListener
       ? {
           x: v.getInt16(HEADER) / 100,
+          y: v.getInt16(HEADER + 7) / 100,
           z: v.getInt16(HEADER + 2) / 100,
           yaw: (v.getUint16(HEADER + 4) / 65535) * TAU,
           chasing: bit(v.getUint8(HEADER + 6), 0),

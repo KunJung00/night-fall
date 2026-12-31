@@ -1,19 +1,25 @@
 // กติกาของหนึ่งรอบ ไม่ผูกกับ Colyseus เพื่อทดสอบง่ายและย้ายผู้ให้บริการได้ (SPEC ข้อ 10)
 import * as config from '@game/shared/config.ts';
-import { lookDirection, rayCylinder, rayPlayer, rayWorld } from '@game/shared/combat.ts';
+import { lookDirection, rayCylinder, rayPlayer, traceBullet, type BulletWall, type Vec3 } from '@game/shared/combat.ts';
 import { map as defaultMap, type GameMap, type Point } from '@game/shared/map.ts';
-import { Button, spawnState, stepMovement, type Input, type MoveState } from '@game/shared/movement.ts';
-import type { DeathMessage, FireMessage, ItemEntry, Phase, ResultMessage, ServerMessages, WeaponName } from '@game/shared/messages.ts';
+import { Button, FIXED_DT, spawnState, sprinted, stepMovement, type Input, type MoveState } from '@game/shared/movement.ts';
+import type { DeathMessage, FireMessage, Impact, ItemEntry, Phase, ResultMessage, ServerMessages, ShotMessage } from '@game/shared/messages.ts';
 import type { Snapshot } from '@game/shared/snapshot.ts';
+import { damageAt, modBit, modIds, spreadOf, statsOf, weapons, type ModId, type WeaponId } from '@game/shared/weapons.ts';
 import { Listener } from './listener.ts';
 import { Navigation } from './navigation.ts';
 
 const { combat, items: itemCfg, jumpscare, noise, net, movement } = config;
 const rules = config.match;
-const weapons = combat.weapons;
 const ticks = (sec: number) => Math.round(sec * net.tickRate);
 const MAX_QUEUE = 12;
+const SPRINT_OUT = ticks(combat.sprintOutSec);
+const HISTORY = ticks(net.maxRewindMs / 1000) + 2;
 const SCARE_VARIANTS = 3;
+const IMPACT_RADIUS = 15; // เห็นรอยกระสุนใกล้ตัวแม้ไม่ได้ยินปืน
+const isMod = (kind: string): kind is ModId => (modIds as readonly string[]).includes(kind);
+const round = (v: number) => Math.round(v * 100) / 100;
+const triple = (v: Vec3): [number, number, number] => [round(v.x), round(v.y), round(v.z)];
 let sharedNav: Navigation | undefined; // แมปเดียวกันทุกห้อง สร้างครั้งเดียว
 
 export interface Player {
@@ -23,10 +29,15 @@ export interface Player {
   yaw: number;
   pitch: number;
   hp: number;
-  weapon: WeaponName;
-  mag: Record<WeaponName, number>;
-  hasRifle: boolean;
-  reserve: number; // กระสุนสำรองของไรเฟิล
+  weapon: WeaponId;
+  mag: Record<WeaponId, number>;
+  primary: WeaponId | null; // ปืนยาวที่เก็บมา ถือได้กระบอกเดียว
+  reserve: number; // กระสุนสำรองของปืนยาว
+  mods: number; // ของแต่งปืนที่มี ใช้กับทุกกระบอกที่ใส่ได้
+  aim: number; // 0..1 ยกปืนเล็ง
+  bloom: number; // องศาที่กระจายเพิ่มจากการยิงต่อเนื่อง
+  sprintSeq: number; // input ล่าสุดที่วิ่ง
+  equipUntilTick: number;
   hasMed: boolean;
   healUntilTick: number;
   micOn: boolean;
@@ -92,9 +103,14 @@ export class Match {
   ) {
     this.listener = new Listener(map === defaultMap ? (sharedNav ??= new Navigation(map)) : new Navigation(map), rng);
     this.scareSpots = sampleOf(map.scareSpots, jumpscare.activePerRound, rng);
-    for (const p of sampleOf(map.rifleSpots, itemCfg.rifleCount, rng)) this.addItem('rifle', { ...p, y: 0 }, weapons.rifle.mag, weapons.rifle.reserve);
-    for (const p of sampleOf(map.medSpots, itemCfg.medCount, rng)) this.addItem('med', { ...p, y: 0 });
-    const spawns = pickSpawns(map.spawns, entries.length, rng);
+    sampleOf(map.rifleSpots, itemCfg.rifleCount + itemCfg.smgCount, rng).forEach((p, i) => {
+      const kind = i < itemCfg.rifleCount ? 'rifle' : 'smg';
+      this.addItem(kind, { y: 0, ...p }, weapons[kind].mag, weapons[kind].reserve);
+    });
+    sampleOf(map.medSpots, itemCfg.medCount + itemCfg.modCount * modIds.length, rng).forEach((p, i) =>
+      this.addItem(i < itemCfg.medCount ? 'med' : modIds[(i - itemCfg.medCount) % modIds.length], { y: 0, ...p }));
+    const taken = entries.flatMap((e) => e.at ?? []); // จุดที่จองไว้แล้ว (โหมดบอท) ห้ามสุ่มทับ
+    const spawns = pickSpawns(map.spawns.filter((p) => !taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 3)), entries.length, rng);
     entries.forEach((e, i) => {
       const at = e.at ?? spawns[i];
       this.players.set(e.id, {
@@ -105,9 +121,14 @@ export class Match {
         pitch: 0,
         hp: combat.maxHp,
         weapon: 'pistol',
-        mag: { pistol: weapons.pistol.mag, rifle: 0 },
-        hasRifle: false,
+        mag: { pistol: weapons.pistol.mag, rifle: 0, smg: 0 },
+        primary: null,
         reserve: 0,
+        mods: 0,
+        aim: 0,
+        bloom: 0,
+        sprintSeq: -Infinity,
+        equipUntilTick: 0,
         hasMed: false,
         healUntilTick: 0,
         micOn: false,
@@ -134,12 +155,14 @@ export class Match {
     return [...this.players.values()].filter((p) => p.alive);
   }
 
+  /** รับทีละอันหรือเป็นชุด (net.inputBatch) */
   queueInput(id: number, raw: unknown): void {
+    if (Array.isArray(raw)) return raw.slice(0, MAX_QUEUE).forEach((one) => !Array.isArray(one) && this.queueInput(id, one));
     const p = this.players.get(id);
     const i = raw as Input;
     if (!p?.alive || ![i?.seq, i?.buttons, i?.yaw, i?.pitch].every(Number.isFinite)) return;
     if (p.inputs.length >= MAX_QUEUE) p.inputs.shift();
-    p.inputs.push({ seq: i.seq >>> 0, buttons: i.buttons & 127, yaw: i.yaw, pitch: Math.max(-1.5, Math.min(1.5, i.pitch)) });
+    p.inputs.push({ seq: i.seq >>> 0, buttons: i.buttons & 255, yaw: i.yaw, pitch: Math.max(-1.5, Math.min(1.5, i.pitch)) });
   }
 
   queueFire(id: number, raw: unknown): void {
@@ -151,17 +174,27 @@ export class Match {
 
   reload(id: number): void {
     const p = this.players.get(id);
-    if (!p?.alive || p.reloadUntilTick > 0 || p.healUntilTick > 0 || p.mag[p.weapon] === weapons[p.weapon].mag) return;
-    if (p.weapon === 'rifle' && p.reserve === 0) return;
-    p.reloadUntilTick = this.tick + ticks(weapons[p.weapon].reloadSec);
+    if (!p?.alive || p.reloadUntilTick > 0 || p.healUntilTick > 0) return;
+    const gun = statsOf(p.weapon, p.mods);
+    if (p.mag[p.weapon] >= gun.mag || (p.weapon === p.primary && p.reserve === 0)) return;
+    p.reloadUntilTick = this.tick + ticks(gun.reloadSec);
   }
 
-  switchWeapon(id: number, raw: unknown): void {
+  switchWeapon(id: number, slot: unknown): void {
     const p = this.players.get(id);
-    if (!p?.alive || (raw !== 'pistol' && raw !== 'rifle') || raw === p.weapon || (raw === 'rifle' && !p.hasRifle)) return;
-    p.weapon = raw;
+    const next = slot === 'sidearm' ? 'pistol' : slot === 'primary' ? p?.primary : null;
+    if (p?.alive && next && next !== p.weapon) this.equip(p, next);
+  }
+
+  /** เปลี่ยนปืนในมือ: ล้างสถานะที่ค้างจากกระบอกเดิมทั้งหมด */
+  private equip(p: Player, weapon: WeaponId): void {
+    p.weapon = weapon;
     p.reloadUntilTick = 0;
     p.healUntilTick = 0;
+    p.aim = 0;
+    p.bloom = 0;
+    p.nextShotTick = this.tick;
+    p.equipUntilTick = this.tick + ticks(weapons[weapon].equipSec);
   }
 
   heal(id: number): void {
@@ -175,21 +208,30 @@ export class Match {
     const p = this.players.get(id);
     if (!p?.alive) return;
     const distance = (i: Item) => Math.hypot(i.x - p.move.x, i.y - p.move.y, i.z - p.move.z);
-    const usable = (i: Item) => (i.kind === 'med' ? !p.hasMed : !p.hasRifle || p.reserve < weapons.rifle.reserve);
+    const usable = (i: Item) =>
+      i.kind === 'med' ? !p.hasMed
+      : isMod(i.kind) ? !(p.mods & modBit(i.kind))
+      : i.kind !== p.primary || p.reserve < weapons[i.kind].reserve;
     const item = this.items.filter((i) => usable(i) && distance(i) <= itemCfg.pickupRadius).sort((a, b) => distance(a) - distance(b))[0];
     if (!item) return;
     this.items = this.items.filter((i) => i !== item);
     if (item.kind === 'med') p.hasMed = true;
-    else if (p.hasRifle) p.reserve = Math.min(weapons.rifle.reserve, p.reserve + item.reserve + item.mag);
+    else if (isMod(item.kind)) p.mods |= modBit(item.kind);
+    else if (item.kind === p.primary) p.reserve = Math.min(weapons[item.kind].reserve, p.reserve + item.reserve + item.mag);
     else {
-      p.hasRifle = true;
-      p.mag.rifle = item.mag;
-      p.reserve = item.reserve;
-      p.weapon = 'rifle';
-      p.reloadUntilTick = 0;
-      p.healUntilTick = 0;
+      this.dropPrimary(p, 0);
+      p.primary = item.kind;
+      // แม็กต่อความจุอาจตกแยกจากปืน: กระสุนเกินไปอยู่ในสำรอง
+      p.mag[item.kind] = Math.min(item.mag, statsOf(item.kind, p.mods).mag);
+      p.reserve = Math.min(weapons[item.kind].reserve, item.reserve + item.mag - p.mag[item.kind]);
+      this.equip(p, item.kind);
     }
     this.emit('items', this.itemList());
+  }
+
+  private dropPrimary(p: Player, offset: number): void {
+    if (p.primary) this.addItem(p.primary as Exclude<WeaponId, 'pistol'>, { ...p.move, x: p.move.x + offset }, p.mag[p.primary], p.reserve);
+    p.primary = null;
   }
 
   private addItem(kind: Item['kind'], at: { x: number; y: number; z: number }, mag = 0, reserve = 0): void {
@@ -259,27 +301,41 @@ export class Match {
     if (this.phase === 'ENDED') return;
     this.tick++;
 
-    for (const p of this.alive) {
+    // คิดความเสียหายครบทุกคนก่อนแล้วค่อยตัดสินตาย เพื่อให้ยิงพร้อมกันแล้วเสมอได้ (SPEC 3.9)
+    const damaged = new Map<Player, number | null>(); // ผู้โดน -> id คนยิงนัดปิด (null = ผู้ฟัง)
+    const alive = this.alive;
+    for (const p of alive) {
       const before = p.move;
       let sprinting = false;
       p.inputBudget = Math.min(p.inputBudget + 1, 4); // กันส่ง input ถี่เกินจริง (speed hack)
-      while (p.inputBudget >= 1 && p.inputs.length > 0) {
+      // ปกติเดินทีละก้าวต่อ tick แม้ input มาเป็นชุด คนอื่นจึงเห็นเดินเรียบ ค้างมากค่อยเร่ง
+      for (let done = 0; p.inputBudget >= 1 && p.inputs.length > 0 && (done === 0 || p.inputs.length > net.inputBatch); done++) {
         const input = p.inputs.shift()!;
-        const stamina = p.move.stamina;
-        p.move = stepMovement(p.move, input, this.map);
-        if (input.buttons & Button.sprint && p.move.stamina < stamina) sprinting = true;
+        const next = stepMovement(p.move, input, this.map);
+        if (sprinted(p.move, next)) {
+          sprinting = true;
+          p.sprintSeq = input.seq;
+        }
+        p.move = next;
         p.yaw = input.yaw;
         p.pitch = input.pitch;
         p.ack = input.seq;
         p.inputBudget--;
+        const gun = statsOf(p.weapon, p.mods);
+        const ready = p.reloadUntilTick === 0 && p.healUntilTick === 0;
+        p.aim = Math.max(0, Math.min(1, p.aim + (input.buttons & Button.aim && ready ? 1 : -1) * (FIXED_DT / gun.adsSec)));
+        // ยิงตรงจังหวะ input ที่คนยิงเห็น ท่าทางและตำแหน่งจึงตรงกับบนจอ
+        this.fireReady(p, damaged);
       }
+      this.fireReady(p, damaged);
+      p.bloom = Math.max(0, p.bloom - statsOf(p.weapon, p.mods).spread.decay * FIXED_DT);
       p.history.push({ tick: this.tick, x: p.move.x, y: p.move.y, z: p.move.z, crouching: p.move.crouching });
-      if (p.history.length > ticks(1)) p.history.shift();
+      if (p.history.length > HISTORY) p.history.shift();
       if (p.reloadUntilTick > 0 && this.tick >= p.reloadUntilTick) {
-        const size = weapons[p.weapon].mag;
-        const taken = p.weapon === 'rifle' ? Math.min(size - p.mag.rifle, p.reserve) : size - p.mag.pistol;
+        const need = statsOf(p.weapon, p.mods).mag - p.mag[p.weapon];
+        const taken = p.weapon === p.primary ? Math.min(need, p.reserve) : need;
         p.mag[p.weapon] += taken;
-        if (p.weapon === 'rifle') p.reserve -= taken;
+        if (p.weapon === p.primary) p.reserve -= taken;
         p.reloadUntilTick = 0;
       }
       if (p.healUntilTick > 0 && this.tick >= p.healUntilTick) {
@@ -288,15 +344,10 @@ export class Match {
         p.healUntilTick = 0;
       }
       if (sprinting) this.addNoise(p, noise.sprintPerSec / net.tickRate);
-      else if (p.fires.length === 0) this.addNoise(p, -noise.decayPerSec / net.tickRate);
+      else if (this.tick >= p.nextShotTick) this.addNoise(p, -noise.decayPerSec / net.tickRate);
       if (before.x !== p.move.x || before.z !== p.move.z) this.checkScare(p);
     }
 
-    // คิดความเสียหายครบทุกคนก่อนแล้วค่อยตัดสินตาย เพื่อให้ยิงพร้อมกันแล้วเสมอได้ (SPEC 3.9)
-    const damaged = new Map<Player, number | null>(); // ผู้โดน -> id คนยิงนัดปิด (null = ผู้ฟัง)
-    for (const p of this.alive) {
-      while (p.fires.length > 0 && p.fires[0].seq <= p.ack) this.shoot(p, p.fires.shift()!, damaged);
-    }
     const caught = this.players.get(this.listener.step(this.tick, this.prey()) ?? -1);
     if (caught) {
       const wasStanding = caught.hp > 0;
@@ -313,35 +364,43 @@ export class Match {
 
   private checkScare(p: Player): void {
     if (this.tick < p.scareReadyTick) return;
-    const spot = this.scareSpots.findIndex((s, i) => !p.scared.has(i) && Math.hypot(s.x - p.move.x, s.z - p.move.z) <= jumpscare.radius);
+    const spot = this.scareSpots.findIndex((s, i) => !p.scared.has(i) && Math.hypot(s.x - p.move.x, s.z - p.move.z) <= jumpscare.radius && Math.abs((s.y ?? 0) - p.move.y) < 2);
     if (spot < 0) return;
     p.scared.add(spot);
     p.scareReadyTick = this.tick + ticks(jumpscare.cooldownSec);
     this.emit('jumpscare', { variant: Math.floor(this.rng() * SCARE_VARIANTS) }, p.id);
   }
 
+  private fireReady(p: Player, damaged: Map<Player, number | null>): void {
+    while (p.fires.length > 0 && p.fires[0].seq <= p.ack) this.shoot(p, p.fires.shift()!, damaged);
+  }
+
   private shoot(p: Player, f: FireMessage, damaged: Map<Player, number | null>): void {
-    const gun = weapons[p.weapon];
+    const gun = statsOf(p.weapon, p.mods);
     const interval = (60 / gun.rpm) * net.tickRate;
-    if (p.reloadUntilTick > 0 || p.healUntilTick > 0 || p.mag[p.weapon] <= 0) return;
+    if (p.reloadUntilTick > 0 || p.healUntilTick > 0 || p.mag[p.weapon] <= 0 || this.tick < p.equipUntilTick) return;
     if (this.tick < p.nextShotTick - interval / 2) return; // เผื่อ jitter ครึ่งช่วง อัตราเฉลี่ยไม่เกินกำหนด
+    if (f.seq - p.sprintSeq < SPRINT_OUT) return; // เครื่องผู้เล่นใช้กติกาเดียวกัน (game.ts)
     p.nextShotTick = Math.max(this.tick, p.nextShotTick) + interval;
     p.mag[p.weapon]--;
-    this.addNoise(p, p.weapon === 'rifle' ? noise.rifleShot : noise.pistolShot);
-    for (const q of this.players.values()) {
-      if (q !== p && Math.hypot(q.move.x - p.move.x, q.move.z - p.move.z) <= net.interestRadius)
-        this.emit('shot', { id: p.id, weapon: p.weapon, x: p.move.x, y: p.move.y, z: p.move.z }, q.id);
-    }
+    this.addNoise(p, gun.noise);
 
-    const eye = p.move.crouching ? movement.crouchEyeHeight : movement.eyeHeight;
-    const origin = { x: p.move.x, y: p.move.y + eye, z: p.move.z };
-    const dir = lookDirection(f.yaw, f.pitch);
+    const move = p.move;
+    const origin = { x: move.x, y: move.y + (move.crouching ? movement.crouchEyeHeight : movement.eyeHeight), z: move.z };
+    // สุ่มการกระจายที่เซิร์ฟเวอร์เท่านั้น เครื่องผู้เล่นจึงเล็งชดเชยล่วงหน้าไม่ได้
+    const cone = spreadOf(gun, { aim: p.aim, speed: Math.hypot(move.vx, move.vz), airborne: move.vy !== 0, crouching: move.crouching, bloom: p.bloom });
+    const off = (cone * Math.PI * Math.sqrt(this.rng())) / 180;
+    const turn = this.rng() * Math.PI * 2;
+    const pitch = Math.max(-1.5, Math.min(1.5, f.pitch));
+    const dir = lookDirection(f.yaw + (Math.cos(turn) * off) / Math.max(0.05, Math.cos(pitch)), pitch + Math.sin(turn) * off);
+    p.bloom = Math.min(gun.spread.max, p.bloom + gun.spread.shot);
     const rewindTick = Math.max(this.tick - ticks(net.maxRewindMs / 1000), Math.min(this.tick, Math.round(f.renderTick)));
 
-    let best = Math.min(combat.range, rayWorld(origin, dir, this.map));
+    const { end, walls } = traceBullet(origin, dir, combat.range, gun.penetration, this.map);
+    let best = end;
     let target: Player | undefined;
-    for (const other of this.alive) {
-      if (other === p) continue;
+    for (const other of this.players.values()) {
+      if (other === p || !other.alive) continue;
       const past = other.history.find((h) => h.tick >= rewindTick) ?? { ...other.move };
       const distance = rayPlayer(origin, dir, past, past.crouching);
       if (distance < best) {
@@ -349,29 +408,57 @@ export class Match {
         target = other;
       }
     }
+    let beast = false;
     if (this.listener.state !== 'HIDDEN') {
-      const past = this.listener.history.find((h) => h.tick >= rewindTick) ?? { x: this.listener.x, y: 0, z: this.listener.z };
-      if (rayCylinder(origin, dir, past, config.listener.height) < best) {
-        this.listener.damage(gun.damage, this.tick);
-        this.emit('hit', { shooter: p.id, target: 0 }, p.id);
-        return;
+      const past = this.listener.history.find((h) => h.tick >= rewindTick) ?? this.listener;
+      const distance = rayCylinder(origin, dir, past, config.listener.height);
+      if (distance < best) {
+        best = distance;
+        beast = true;
       }
     }
-    if (!target) return;
-    const wasStanding = target.hp > 0;
-    target.hp = Math.max(0, target.hp - gun.damage);
-    if (wasStanding) damaged.set(target, p.id);
-    this.emit('hit', { shooter: p.id, target: target.id });
+    this.announce(p, origin, dir, best, walls, beast || !!target);
+
+    const energy = walls.reduce((left, w) => (w.distance < best ? w.energy : left), 1);
+    const damage = damageAt(gun, best, energy);
+    if (beast) {
+      this.listener.damage(damage, this.tick);
+      this.emit('hit', { shooter: p.id, target: 0 }, p.id);
+    } else if (target) {
+      const wasStanding = target.hp > 0;
+      target.hp = Math.max(0, target.hp - damage);
+      if (wasStanding) damaged.set(target, p.id);
+      this.emit('hit', { shooter: p.id, target: target.id });
+    }
+  }
+
+  /** บอกคนที่ควรได้ยินปืน และคนที่อยู่ใกล้จุดตกโดยไม่บอกว่ามาจากไหน */
+  private announce(p: Player, origin: Vec3, dir: Vec3, end: number, walls: BulletWall[], flesh: boolean): void {
+    const gun = statsOf(p.weapon, p.mods);
+    const at = (d: number): Vec3 => ({ x: origin.x + dir.x * d, y: origin.y + dir.y * d, z: origin.z + dir.z * d });
+    const impacts: Impact[] = walls.filter((w) => w.distance <= end).map((w) => ({ at: triple(at(w.distance)), normal: w.normal, surface: w.surface }));
+    if (flesh) impacts.push({ at: triple(at(end)), normal: triple({ x: -dir.x, y: -dir.y, z: -dir.z }), surface: 'flesh' });
+    const last = at(end);
+    const full: ShotMessage = { id: p.id, weapon: p.weapon, quiet: !gun.flash, from: triple(origin), end: triple(last), impacts };
+    for (const q of this.players.values()) {
+      const heard = q === p || !q.alive || Math.hypot(q.move.x - origin.x, q.move.z - origin.z) <= gun.hearRadius;
+      if (heard) this.emit('shot', full, q.id);
+      else if (Math.hypot(q.move.x - last.x, q.move.z - last.z) <= IMPACT_RADIUS) this.emit('shot', { ...full, id: 0, from: null }, q.id);
+    }
   }
 
   private kill(p: Player, killerId: number | null, cause: DeathMessage['cause']): void {
     p.alive = false;
     p.hp = 0;
     p.flashlight = false;
-    if (p.hasRifle) this.addItem('rifle', { ...p.move, x: p.move.x + 0.4 }, p.mag.rifle, p.reserve);
-    if (p.hasMed) this.addItem('med', { ...p.move, x: p.move.x - 0.4 });
-    if (p.hasRifle || p.hasMed) this.emit('items', this.itemList());
-    p.hasRifle = p.hasMed = false;
+    if (p.primary || p.hasMed || p.mods) {
+      this.dropPrimary(p, 0.4);
+      if (p.hasMed) this.addItem('med', { ...p.move, x: p.move.x - 0.4 });
+      modIds.forEach((id, i) => p.mods & modBit(id) && this.addItem(id, { ...p.move, x: p.move.x - 0.3 + i * 0.3, z: p.move.z + 0.5 }));
+      this.emit('items', this.itemList());
+    }
+    p.hasMed = false;
+    p.mods = 0;
     p.weapon = 'pistol';
     p.diedAtTick = this.tick;
     this.nextRevealTick = this.tick + ticks(rules.quietBeforeRevealSec);
@@ -427,7 +514,7 @@ export class Match {
         alive: p.alive,
         crouching: p.move.crouching,
         flashlight: p.flashlight,
-        rifle: p.weapon === 'rifle',
+        weapon: p.weapon,
       }));
     const beast = this.listener.snapshot();
     const near = beast && (!me.alive || Math.hypot(beast.x - me.move.x, beast.z - me.move.z) <= net.interestRadius);
@@ -443,8 +530,9 @@ export class Match {
         alive: me.alive,
         flashlight: me.flashlight,
         reloading: me.reloadUntilTick > 0,
-        rifle: me.weapon === 'rifle',
-        hasRifle: me.hasRifle,
+        weapon: me.weapon,
+        primary: me.primary,
+        mods: me.mods,
         hasMed: me.hasMed,
         healing: me.healUntilTick > 0,
         reserve: me.reserve,

@@ -18,6 +18,8 @@
 .hud-ammo span, .hud-ammo small { font-size: 1.05rem; color: var(--soft); }
 .hud-ammo.empty b { color: var(--alarm); }
 .hud-ammo.busy { color: var(--ember); }
+.hud-mods { font-size: 0.95rem; color: var(--ember); }
+.hud-mods:empty { display: none; }
 .hud-stamina { left: var(--edge-x); bottom: var(--edge-y); display: flex; align-items: center; gap: 8px; font-size: 1.3rem; opacity: 0.92; transition: opacity 0.5s; }
 .hud-stamina.full { opacity: 0.35; }
 .hud-stamina .progress { width: 150px; height: 5px; }
@@ -37,13 +39,14 @@
 .hud-slot kbd { font: 500 1.05rem var(--head); }
 
 .crosshair { left: 50%; top: 50%; opacity: 0.75; }
-.crosshair i { position: absolute; width: 9px; height: 1.5px; background: #fff; box-shadow: 0 0 2px #000; margin: -0.75px -4.5px; transform: rotate(calc(var(--n) * 90deg)) translateX(11px); transition: transform 0.12s; }
+.crosshair i { position: absolute; width: 9px; height: 1.5px; background: #fff; box-shadow: 0 0 2px #000; margin: -0.75px -4.5px; transform: rotate(calc(var(--n) * 90deg)) translateX(calc(var(--gap, 6px) + 5px)); }
 .crosshair i:nth-child(1) { --n: 0; }
 .crosshair i:nth-child(2) { --n: 1; }
 .crosshair i:nth-child(3) { --n: 2; }
 .crosshair i:nth-child(4) { --n: 3; }
+.crosshair.ads { opacity: 0.35; }
 .crosshair.hit { opacity: 1; }
-.crosshair.hit i { background: var(--alarm); transform: rotate(calc(var(--n) * 90deg + 45deg)) translateX(9px); }
+.crosshair.hit i { background: var(--alarm); transform: rotate(calc(var(--n) * 90deg + 45deg)) translateX(calc(var(--gap, 6px) + 4px)); }
 .hud-prompt, .hud-hint { left: 0; right: 0; text-align: center; padding: 0 16px; }
 .hud-prompt { top: 60%; font-size: 1.25rem; font-weight: 500; }
 .hud-hint { bottom: 15%; font-size: 1.1rem; color: var(--soft); }
@@ -73,6 +76,7 @@
 .tbtn.light { right: calc(190px + var(--r)); bottom: 100px; }
 .tbtn.swap { right: calc(124px + var(--r)); bottom: 162px; }
 .tbtn.heal { right: calc(54px + var(--r)); bottom: 166px; }
+.tbtn.aim { right: calc(196px + var(--r)); bottom: 166px; }
 .tbtn.pick { --s: 64px; font-size: 1.6rem; right: calc(50% - 32px); bottom: 70px; border-color: var(--ember); }
 #rotate { display: none; position: fixed; inset: 0; z-index: 4; background: rgba(4, 6, 10, 0.95); place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 24px; font-size: 1.1rem; }
 #rotate .icon { font-size: 3rem; color: var(--blood-hi); }

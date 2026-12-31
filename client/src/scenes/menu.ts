@@ -73,7 +73,7 @@ function showHowTo(back: () => void) {
         card('mic', 'how.noise', 'how.noiseText'),
         card('eye', 'how.beast', 'how.beastText'),
         card('flashlight', 'how.dark', 'how.darkText'),
-        card('rifle', 'how.items', 'how.itemsText', { rifles: items.rifleCount, meds: items.medCount, heal: items.medHeal, hp: combat.maxHp }),
+        card('rifle', 'how.items', 'how.itemsText', { rifles: items.rifleCount, smgs: items.smgCount, meds: items.medCount, heal: items.medHeal, hp: combat.maxHp }),
         card('target', 'how.reveal', 'how.revealText', { min: match.quietBeforeRevealSec / 60 }),
       ),
       h('h2', { className: 'sub', textContent: t('set.controls') }),

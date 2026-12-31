@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { combat, items, jumpscare, listener as beast, match as rules, net, noise } from '@game/shared/config.ts';
 import type { GameMap } from '@game/shared/map.ts';
-import { map as realMap } from '@game/shared/map.ts';
+import { bottomOf, map as realMap, topOf } from '@game/shared/map.ts';
 import { Button } from '@game/shared/movement.ts';
 import { decodeSnapshot, encodeSnapshot } from '@game/shared/snapshot.ts';
 import { Match } from '../server/src/systems/match.ts';
+import { withBots } from '../server/src/systems/bots.ts';
 import { Navigation } from '../server/src/systems/navigation.ts';
 
 const empty: GameMap = { size: 120, boxes: [], spawns: [{ x: 0, z: 0 }, { x: 0, z: 10 }], rifleSpots: [], medSpots: [], scareSpots: [] };
@@ -30,10 +31,10 @@ function setup(map: Partial<GameMap> = {}, at = [{ x: 0, z: 0 }, { x: 0, z: 10 }
 }
 
 describe('อาวุธและของ', () => {
-  it.each([['pistol', 7], ['rifle', 9]] as const)('%s ฆ่าใน %i นัด', (weapon, shots) => {
+  it.each([['pistol', 7], ['rifle', 9], ['smg', 10]] as const)('%s ฆ่าใน %i นัด', (weapon, shots) => {
     const g = setup();
-    Object.assign(g.p(1), { hasRifle: true, weapon, reserve: 60 });
-    g.p(1).mag.rifle = 30;
+    Object.assign(g.p(1), { primary: weapon === 'pistol' ? null : weapon, weapon, reserve: 60 });
+    Object.assign(g.p(1).mag, { rifle: 30, smg: 25 });
     g.run(5, () => g.fire(1));
     expect(g.of('hit')).toHaveLength(shots);
     expect(g.of('death')[0].payload).toEqual({ target: 2, killer: 1, cause: 'player' });
@@ -43,9 +44,9 @@ describe('อาวุธและของ', () => {
   it('เก็บไรเฟิล รีโหลดหักกระสุนสำรอง และตกเมื่อตาย', () => {
     const g = setup({ rifleSpots: [{ x: 1, z: 0 }] });
     g.m.pickup(2);
-    expect(g.p(2).hasRifle).toBe(false); // ไกลเกิน
+    expect(g.p(2).primary).toBe(null); // ไกลเกิน
     g.m.pickup(1);
-    expect(g.p(1)).toMatchObject({ hasRifle: true, weapon: 'rifle', reserve: 60 });
+    expect(g.p(1)).toMatchObject({ primary: 'rifle', weapon: 'rifle', reserve: 60 });
     expect(g.m.itemList()).toHaveLength(0);
     g.p(1).mag.rifle = 5;
     g.m.reload(1);
@@ -140,7 +141,7 @@ describe('เสียงและผู้ฟัง', () => {
     const g = setup({}, far);
     g.m.setMic(1, true);
     g.m.loud(1);
-    g.run(0.2);
+    g.run(0.3, () => g.input(1, Button.aim)); // เล็งก่อน เพราะยิงจากสะโพกที่ 30 ม. กระจายกว้างกว่าตัวมัน
     g.fire(1, Math.atan2(g.m.listener.x, g.m.listener.z));
     g.run(0.1);
     expect(g.of('hit')[0]?.payload).toEqual({ shooter: 1, target: 0 });
@@ -151,7 +152,7 @@ describe('เสียงและผู้ฟัง', () => {
     for (const s of realMap.spawns) {
       const path = nav.path(s, { x: 4, z: 0 });
       expect(Math.hypot(path.at(-1)!.x - 4, path.at(-1)!.z)).toBeLessThan(1);
-      for (const p of path) expect(realMap.boxes.some((b) => Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.z - b.z) < b.d / 2)).toBe(false);
+      for (const p of path) expect(realMap.boxes.some((b) => Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.z - b.z) < b.d / 2 && topOf(b) > p.y + 0.1 && bottomOf(b) < p.y + 1.7)).toBe(false);
     }
   });
 });
@@ -180,15 +181,25 @@ describe('รอบและข้อมูล', () => {
     const g = setup({}, Array.from({ length: 10 }, (_, i) => ({ x: i * 3, z: 0 })));
     g.m.setMic(1, true);
     g.m.loud(1);
-    Object.assign(g.p(1), { hasRifle: true, weapon: 'rifle', reserve: 42, hasMed: true });
+    Object.assign(g.p(1), { primary: 'rifle', weapon: 'rifle', reserve: 42, hasMed: true, mods: 5 });
     g.run(0.5);
     const s = g.m.snapshotFor(1)!;
     const bytes = encodeSnapshot(s);
     expect(bytes.length).toBeLessThanOrEqual(250);
     const d = decodeSnapshot(bytes);
     expect(d.others).toHaveLength(9);
-    expect(d.self).toMatchObject({ rifle: true, hasRifle: true, hasMed: true, reserve: 42 });
+    expect(d.self).toMatchObject({ primary: 'rifle', weapon: 'rifle', hasMed: true, reserve: 42, mods: 5 });
     expect(d.listener!.x).toBeCloseTo(s.listener!.x, 1);
     expect(d.listener!.chasing).toBe(s.listener!.chasing);
   });
+});
+
+it('โหมดบอท: ไม่มีใครเกิดซ้อนกัน', () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    let s = seed;
+    const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    const m = new Match(withBots({ id: 1, name: 'A' }, realMap), () => {}, rng, realMap);
+    const at = [...m.players.values()].map((p) => p.move);
+    for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(1);
+  }
 });

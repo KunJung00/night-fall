@@ -7,7 +7,7 @@ const mixAngle = (a: number, b: number, k: number) => a + Math.atan2(Math.sin(b 
 export function sample(buffer: Snapshot[], tick: number): { others: OtherSnapshot[]; listener: ListenerSnapshot | null } {
   const next = buffer.find((s) => s.tick >= tick) ?? buffer.at(-1);
   if (!next) return { others: [], listener: null };
-  const prev = [...buffer].reverse().find((s) => s.tick < next.tick && s.tick <= tick) ?? next;
+  const prev = buffer.findLast((s) => s.tick < next.tick && s.tick <= tick) ?? next;
   const k = next.tick === prev.tick ? 1 : Math.max(0, Math.min(1, (tick - prev.tick) / (next.tick - prev.tick)));
   const others = next.others.map((b) => {
     const a = prev.others.find((o) => o.id === b.id) ?? b;

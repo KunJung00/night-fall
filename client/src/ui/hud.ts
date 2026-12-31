@@ -1,5 +1,7 @@
 import { combat } from '@game/shared/config.ts';
 import type { Snapshot } from '@game/shared/snapshot.ts';
+import type { ItemKind } from '@game/shared/messages.ts';
+import { modBit, modIds, statsOf } from '@game/shared/weapons.ts';
 import { t } from '../i18n/index.ts';
 import { isTouch } from '../settings.ts';
 import { button, iconButton, progress } from './components.ts';
@@ -10,7 +12,9 @@ export interface HudState {
   locked: boolean;
   watching?: string;
   mic: number | null; // 0..1 หรือ null เมื่อไม่ใช้ไมค์
-  canPick: 'rifle' | 'med' | null;
+  canPick: ItemKind | null;
+  gap: number; // พิกเซลจากกลางจอถึงขีดเป้า ตามการกระจายจริง
+  aim: number;
 }
 
 const LOW_HP = 30;
@@ -44,6 +48,7 @@ export function createHud(root: HTMLElement, actions: { menu(): void; cycle(step
   const weaponName = h('small');
   const weapon = h('span', { className: 'weapon' });
   const gun = h('div', { className: 'hud-ammo' }, weapon, ammo, reserve, weaponName);
+  const mods = h('small', { className: 'hud-mods' });
   const staminaBar = bar(t('stamina'));
   const stamina = h('div', { className: 'hud-stamina' }, icon('run'), staminaBar.root);
   const time = h('b');
@@ -60,7 +65,7 @@ export function createHud(root: HTMLElement, actions: { menu(): void; cycle(step
   const hint = h('div', { className: 'hud-hint' });
   const hurt = h('div', { className: 'hurt' });
   const low = h('div', { className: 'low-hp' });
-  const playing = h('div', { className: 'hud-play' }, low, crosshair, h('div', { className: 'hud-left' }, health, gun), stamina, noise, h('div', { className: 'hud-slots' }, med, light), prompt, hint);
+  const playing = h('div', { className: 'hud-play' }, low, crosshair, h('div', { className: 'hud-left' }, health, gun, mods), stamina, noise, h('div', { className: 'hud-slots' }, med, light), prompt, hint);
 
   const watched = h('strong');
   const spectator = h('div', { className: 'hud-watch' },
@@ -79,6 +84,8 @@ export function createHud(root: HTMLElement, actions: { menu(): void; cycle(step
   };
   let shownWeapon: IconName | undefined;
   let shownMic: IconName | undefined;
+  let shownGap = -1;
+  let shownMods = -1;
 
   return {
     flashHit: () => pulse(crosshair, 'hit'),
@@ -98,12 +105,19 @@ export function createHud(root: HTMLElement, actions: { menu(): void; cycle(step
       text(hp, String(me.hp));
       hpBar.set(me.hp / combat.maxHp, me.hp <= LOW_HP ? 'danger' : '');
       low.classList.toggle('on', me.hp <= LOW_HP);
-      const name = me.rifle ? 'rifle' : 'pistol';
+      const name = me.weapon;
+      const gap = Math.round(state.gap);
+      if (gap !== shownGap) crosshair.style.setProperty('--gap', `${(shownGap = gap)}px`);
+      crosshair.classList.toggle('ads', state.aim > 0.6);
+      if (me.mods !== shownMods) {
+        shownMods = me.mods;
+        text(mods, modIds.filter((id) => me.mods & modBit(id)).map((id) => t(id)).join(' · '));
+      }
       if (shownWeapon !== name) weapon.replaceChildren(icon((shownWeapon = name)));
       text(ammo, String(me.ammo));
-      text(reserve, `/ ${me.rifle ? me.reserve : '∞'}`);
+      text(reserve, `/ ${name === 'pistol' ? '∞' : me.reserve}`);
       text(weaponName, me.reloading ? t('reloading') : t(name));
-      gun.classList.toggle('empty', me.ammo <= combat.weapons[name].mag * 0.25);
+      gun.classList.toggle('empty', me.ammo <= statsOf(name, me.mods).mag * 0.25);
       gun.classList.toggle('busy', me.reloading);
       staminaBar.set(me.stamina, me.exhausted ? 'danger' : '');
       stamina.classList.toggle('full', me.stamina >= 0.999);
@@ -119,7 +133,7 @@ export function createHud(root: HTMLElement, actions: { menu(): void; cycle(step
         me.healing ? t('healing')
         : isTouch ? ''
         : state.canPick ? t('pickPrompt', { item: t(state.canPick) })
-        : me.ammo === 0 && !me.reloading && (!me.rifle || me.reserve > 0) ? t('reloadPrompt')
+        : me.ammo === 0 && !me.reloading && (name === 'pistol' || me.reserve > 0) ? t('reloadPrompt')
         : me.hasMed && me.hp <= LOW_HP ? t('healPrompt')
         : '');
       text(hint, state.locked || isTouch ? '' : t('clickToPlay'));

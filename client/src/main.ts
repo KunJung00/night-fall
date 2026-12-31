@@ -3,7 +3,7 @@ import { net, room as cfg } from '@game/shared/config.ts';
 import { ClientMessage, type LobbyMessage } from '@game/shared/messages.ts';
 import { connect, on, type Join } from './net/connection.ts';
 import { getLang, setLang, t, type Key } from './i18n/index.ts';
-import { startGame } from './scenes/game.ts';
+import type { startGame as StartGame } from './scenes/game.ts';
 import { prepareSounds, unlockAudio } from './audio/engine.ts';
 import { micEvents, micOn, startMic } from './audio/mic.ts';
 import { prepareScares } from './horror/jumpscare.ts';
@@ -21,7 +21,13 @@ document.title = t('title');
 applyBrightness();
 
 let room: Room | undefined;
-let game: ReturnType<typeof startGame> | undefined;
+let game: ReturnType<typeof StartGame> | undefined;
+// เอนจิน 3D เป็นก้อนใหญ่สุดของเว็บ: เมนูขึ้นก่อนแล้วค่อยโหลดเบื้องหลัง
+let startGame: typeof StartGame;
+const loadGame = async () => {
+  const { loadArt } = await import('./scenes/art.ts');
+  [{ startGame }] = await Promise.all([import('./scenes/game.ts'), loadArt()]);
+};
 let attempt = 0; // ยกเลิกระหว่างเชื่อมต่อ: ห้องที่มาช้ากว่านี้ถูกทิ้ง
 let invited = new URLSearchParams(location.search).get('room')?.toUpperCase() ?? '';
 
@@ -99,6 +105,8 @@ async function play(join: Join) {
   showConnecting(false, cancel);
   const waking = setTimeout(() => mine === attempt && showConnecting(true, cancel), net.wakingNoticeSec * 1000);
   try {
+    await loadGame(); // ต้องพร้อมก่อนเข้าห้อง เพราะรอบอาจเริ่มทันที
+    if (mine !== attempt) return;
     const joined = await connect(join, savedName());
     if (mine !== attempt) return void joined.leave();
     forgetInvite();
@@ -224,4 +232,5 @@ addEventListener('pointerdown', unlockAudio); // เบราว์เซอร�
 setTimeout(() => {
   prepareSounds();
   prepareScares();
+  loadGame().catch(() => {}); // พลาดได้ จะลองใหม่ตอนกดเล่น
 }, 300);

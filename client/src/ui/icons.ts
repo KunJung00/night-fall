@@ -34,6 +34,7 @@ const PATHS = {
   med: '<rect x="3" y="7" width="18" height="13"/><path d="M9 7V4h6v3M12 10.500v6M9 13.500h6"/>',
   pistol: '<path d="M2.500 6.500h19v4.500h-9l-1.500 3H8.500L7 20H2.500l2-9h-2z" fill="currentColor" stroke="none"/>',
   rifle: '<path d="M1 9h3l1-1.500h9V9h9v1.800h-7V13h-2.500l1 5h-2.800l-1.200-5H9l-1.500 3.500H5L6 13l-5 2.500z" fill="currentColor" stroke="none"/>',
+  smg: '<path d="M2 8h15V6.500h2V8h3v2h-6v1.500h-3l.500 8.500h-3L10 11.500H8L7 16H4.500l.800-4.500H2z" fill="currentColor" stroke="none"/>',
   reload: '<path d="M4 12a8 8 0 108-8H7.500M10.500 1L7 4l3.500 3M12 9v3.500h3"/>',
   crosshair: '<circle cx="12" cy="12" r="6.500"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>',
   crouch: '<path d="M5 6l7 6 7-6M5 13l7 6 7-6"/>',
