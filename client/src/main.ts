@@ -1,4 +1,4 @@
-import type { Room } from '@colyseus/sdk';
+import type { Room } from './net/connection.ts';
 import { net, room as cfg } from '@game/shared/config.ts';
 import { ClientMessage, type LobbyMessage } from '@game/shared/messages.ts';
 import { connect, on, type Join } from './net/connection.ts';
@@ -194,10 +194,6 @@ function enter(joined: Room, join: Join) {
     game?.dispose();
     game = undefined;
     showResult(result, myId, { again, leave: main });
-  });
-  joined.onError((code, message) => {
-    console.error('room error', code, message);
-    if (room === joined && !finished && !dropped) toast(t('error.server'), 'error');
   });
   joined.onDrop(() => {
     if (room !== joined || finished || dropped) return; // SDK เรียกซ้ำทุกครั้งที่ลองใหม่ไม่สำเร็จ

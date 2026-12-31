@@ -8,15 +8,14 @@
     "client"
   ],
   "scripts": {
-    "dev": "concurrently -k -n server,client \"npm run dev -w server\" \"npm run dev -w client\"",
+    "dev": "npm run dev -w client",
     "build": "npm run typecheck && npm run build -w client",
-    "start": "npm run start -w server",
-    "typecheck": "tsc -p tsconfig.json",
+    "deploy": "npm run typecheck && npm test && npm run deploy -w client",
+    "typecheck": "tsc -p tsconfig.json && npm run types -w client && tsc -p server/tsconfig.json",
     "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "concurrently": "^10.1.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"

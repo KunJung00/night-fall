@@ -17,7 +17,6 @@ export const room = {
 };
 
 export const net = {
-  port: 2567,
   tickRate: 30,
   snapshotRate: 20,
   inputRate: 30,

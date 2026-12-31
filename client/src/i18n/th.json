@@ -131,7 +131,6 @@
   "error.full": "ห้องเต็มหรือปิดรับแล้ว",
   "error.already_started": "ห้องนี้เริ่มเล่นไปแล้ว",
   "error.network": "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองอีกครั้ง",
-  "error.server": "เซิร์ฟเวอร์มีปัญหา",
   "error.dropped": "การเชื่อมต่อหลุด",
   "error.disconnected": "หลุดจากห้องแล้ว",
   "reconnecting": "กำลังกลับเข้าห้อง",

@@ -6,7 +6,7 @@
 
 ```sh
 npm install
-npm run dev        # เซิร์ฟเวอร์ :2567 และหน้าเว็บ http://localhost:5173
+npm run dev        # หน้าเว็บและเซิร์ฟเวอร์เกมที่ http://localhost:5173
 npm run typecheck
 npm run build
 npm test
@@ -17,7 +17,7 @@ npm test
 ## โครงสร้าง
 
 - `shared/` ตัวเลขสมดุล (`config.ts`) การเคลื่อนที่ การยิง ข้อความ snapshot และแมปกล่องเปล่า
-- `server/src/` `systems/match.ts` คือกติกา, `rooms/MatchRoom.ts` ต่อกับ Colyseus
+- `server/src/` `systems/match.ts` คือกติกา, `rooms/GameRoom.ts` คือห้อง, `worker.ts` ต่อกับ Durable Objects
 - `client/src/` เมนู ล็อบบี้ ฉาก 3D การควบคุม HUD และภาษา
 - `tests/` เทสต์กติกา
 
@@ -26,4 +26,4 @@ npm test
 ระบบหลักของ v1 มีครบแล้ว: ห้อง เดิน ปืนพก ไรเฟิล ยา ไฟฉาย จัมป์สแกร์ ผู้ฟัง ไมค์ แชทเสียง จอสัมผัส
 โมเดล ภาพ และเสียงสร้างด้วยโค้ดทั้งหมด (ดู `ASSETS.md`)
 
-ยังไม่ได้ทำ: บ้านสองชั้น เงาแบบเรียลไทม์ การขึ้นโฮสต์ และรายการทดสอบใน `SPEC.md` ข้อ 9
+ยังไม่ได้ทำ: บ้านสองชั้น เงาแบบเรียลไทม์ และรายการทดสอบใน `SPEC.md` ข้อ 9

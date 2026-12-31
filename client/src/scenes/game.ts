@@ -1,4 +1,4 @@
-import type { Room } from '@colyseus/sdk';
+import type { Room } from '../net/connection.ts';
 import { combat, flashlight, items as itemCfg, match as rules, movement, net, voice as voiceCfg } from '@game/shared/config.ts';
 import { lookDirection, rayPlayer, rayWorld } from '@game/shared/combat.ts';
 import { map } from '@game/shared/map.ts';

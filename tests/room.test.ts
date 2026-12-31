@@ -1,33 +1,20 @@
-// ห้องจริงผ่าน WebSocket: การเข้าห้อง ข้อมูลล็อบบี้ และการปฏิเสธที่ต้องไม่ทำให้เซิร์ฟเวอร์ล่ม
-import { Client, type Room } from '@colyseus/sdk';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+// ห้อง: การเข้าห้อง ข้อมูลล็อบบี้ การปฏิเสธ และการกลับเข้าหลังหลุด
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { room as cfg } from '@game/shared/config.ts';
 import type { LobbyMessage } from '@game/shared/messages.ts';
-import { createServer } from '../server/src/app.ts';
-import { cleanLimit, cleanRoomName } from '../server/src/rooms/MatchRoom.ts';
+import { cleanLimit, cleanRoomName, GameRoom, type Conn } from '../server/src/rooms/GameRoom.ts';
 
-const PORT = 2691;
-const server = createServer();
-const client = new Client(`ws://localhost:${PORT}`);
-const crashes: unknown[] = [];
-const onCrash = (e: unknown) => crashes.push(e);
-
-beforeAll(async () => {
-  process.on('unhandledRejection', onCrash);
-  await server.listen(PORT);
-});
-afterAll(async () => {
-  process.off('unhandledRejection', onCrash);
-  await server.gracefullyShutdown(false);
-});
-
-function watch(room: Room) {
-  const seen: { lobby?: LobbyMessage } = {};
-  room.onMessage('*', (type, payload) => {
-    if (type === 'lobby') seen.lobby = payload as LobbyMessage;
-  });
-  room.send('ready');
-  return seen;
+function player() {
+  const seen: { lobby?: LobbyMessage; closed?: boolean } = {};
+  const conn: Conn = {
+    send: (type, payload) => void (type === 'lobby' && (seen.lobby = payload as LobbyMessage)),
+    sendBytes: () => {},
+    close: () => void (seen.closed = true),
+  };
+  return { conn, seen };
 }
+
+afterEach(() => vi.useRealTimers());
 
 describe('ห้อง', () => {
   it('ทำความสะอาดชื่อห้องและจำนวนคน', () => {
@@ -37,32 +24,59 @@ describe('ห้อง', () => {
     expect([1, 5, 99, 2.5, '4', undefined].map(cleanLimit)).toEqual([2, 5, 10, 10, 10, 10]);
   });
 
-  it('ชื่อห้อง จำนวนคน และสถานะพร้อมไปถึงทุกคน แล้วคนมาช้าถูกปฏิเสธโดยเซิร์ฟเวอร์ไม่ล่ม', async () => {
-    const a = await client.create('match', { name: 'Host', private: true, roomName: 'บ้านผี', maxPlayers: 3 });
-    const seenA = watch(a);
-    const b = await client.joinById(a.roomId, { name: 'Guest' });
-    const seenB = watch(b);
-    b.send('setReady', true);
-    await vi.waitFor(() => expect(seenA.lobby?.players).toMatchObject([{ name: 'Host', ready: true }, { name: 'Guest', ready: true }]));
-    expect(seenB.lobby).toMatchObject({ roomName: 'บ้านผี', maxPlayers: 3, hostId: seenA.lobby!.yourId });
-    b.send('startMatch'); // ไม่ใช่หัวหน้าห้อง
-    await new Promise((r) => setTimeout(r, 100));
-    expect(seenA.lobby?.phase).toBe('WAITING');
-
-    await expect(client.joinById(a.roomId, { name: 'x' })).rejects.toThrow('invalid_name');
-    a.send('startMatch');
-    await vi.waitFor(() => expect(seenB.lobby?.phase).toBe('PLAYING'));
-    await expect(client.joinById(a.roomId, { name: 'Late' })).rejects.toThrow('already_started');
-    await new Promise((r) => setTimeout(r, 100));
-    expect(crashes).toEqual([]);
-    await Promise.all([a.leave(), b.leave()]);
+  it('ชื่อห้อง จำนวนคน และสถานะพร้อมไปถึงทุกคน หัวหน้าเท่านั้นที่เริ่มได้', () => {
+    const room = new GameRoom('ABCDEF', { private: true, roomName: 'บ้านผี', maxPlayers: 3 });
+    const a = player();
+    const b = player();
+    expect(room.join(a.conn, 'Host', 'a')).toBeUndefined();
+    expect(room.join(b.conn, 'Guest', 'b')).toBeUndefined();
+    room.message(b.conn, 'setReady', true);
+    expect(a.seen.lobby?.players).toMatchObject([{ name: 'Host', ready: true }, { name: 'Guest', ready: true }]);
+    expect(b.seen.lobby).toMatchObject({ code: 'ABCDEF', roomName: 'บ้านผี', maxPlayers: 3, hostId: a.seen.lobby!.yourId });
+    room.message(b.conn, 'startMatch');
+    expect(a.seen.lobby?.phase).toBe('WAITING');
+    expect(room.join(player().conn, 'x', 'x')).toBe('invalid_name');
+    room.message(a.conn, 'startMatch');
+    expect(b.seen.lobby?.phase).toBe('PLAYING');
+    expect(room.join(player().conn, 'Late', 'c')).toBe('already_started');
   });
 
-  it('ห้องเต็มและห้องที่ไม่มีอยู่ตอบต่างกัน', async () => {
-    const a = await client.create('match', { name: 'Host', private: true, maxPlayers: 2 });
-    const b = await client.joinById(a.roomId, { name: 'Guest' });
-    await expect(client.joinById(a.roomId, { name: 'Third' })).rejects.toThrow('is locked');
-    await expect(client.joinById('ZZZZZZ', { name: 'Third' })).rejects.toThrow('not found');
-    await Promise.all([a.leave(), b.leave()]);
+  it('ห้องเต็มไม่รับเพิ่ม และห้องบอทรับคนเดียว', () => {
+    const room = new GameRoom('ABCDEF', { private: true, maxPlayers: 2 });
+    room.join(player().conn, 'Host', 'a');
+    room.join(player().conn, 'Guest', 'b');
+    expect(room.join(player().conn, 'Third', 'c')).toBe('is locked');
+    const bots = new GameRoom('ABCDEF', { bots: true });
+    bots.join(player().conn, 'Solo', 'a');
+    expect(bots.join(player().conn, 'Other', 'b')).toBe('is locked');
+  });
+
+  it('หลุดแล้วกลับได้ภายในเวลา เกินแล้วที่นั่งหาย', () => {
+    vi.useFakeTimers();
+    const room = new GameRoom('ABCDEF', {});
+    const a = player();
+    room.join(a.conn, 'Host', 'a');
+    room.drop(a.conn);
+    vi.advanceTimersByTime((cfg.reconnectSec - 1) * 1000);
+    expect(room.tick(33)).toBe(false);
+    const back = player();
+    expect(room.reconnect(back.conn, 'a')).toBe(true);
+    expect(room.reconnect(player().conn, 'nope')).toBe(false);
+    room.drop(back.conn);
+    vi.advanceTimersByTime(cfg.reconnectSec * 1000);
+    expect(room.tick(33)).toBe(true);
+    expect(room.reconnect(player().conn, 'a')).toBe(false);
+  });
+
+  it('ห้องอัตโนมัติปิดรับเมื่อเต็ม และนับถอยหลังเมื่อครบขั้นต่ำ', () => {
+    const room = new GameRoom('ABCDEF', {});
+    const all = Array.from({ length: cfg.maxPlayers }, (_, i) => {
+      const p = player();
+      expect(room.open).toBe(true);
+      expect(room.join(p.conn, `P${i}0`, String(i))).toBeUndefined();
+      return p;
+    });
+    expect(room.open).toBe(false);
+    expect(all[0]!.seen.lobby?.phase).toBe('COUNTDOWN');
   });
 });

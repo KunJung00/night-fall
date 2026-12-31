@@ -131,7 +131,6 @@
   "error.full": "The room is full or closed",
   "error.already_started": "That match has already started",
   "error.network": "Cannot reach the server. Try again.",
-  "error.server": "The server reported a problem",
   "error.dropped": "Connection lost",
   "error.disconnected": "Disconnected from the room",
   "reconnecting": "Reconnecting",
