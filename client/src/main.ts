@@ -15,6 +15,7 @@ import { micIsChosen, showEntry, showMain } from './scenes/menu.ts';
 import { createLobby, showConnecting, showCreate, showJoin, showModes, type RoomActions } from './scenes/rooms.ts';
 import { showSettings, type SettingsTab } from './scenes/settingsScreen.ts';
 import { hideScreen } from './scenes/shell.ts';
+import { matchEnded, matchStarted } from './stats.ts';
 
 setLang(getLang());
 document.title = t('title');
@@ -33,6 +34,7 @@ let invited = new URLSearchParams(location.search).get('room')?.toUpperCase() ??
 
 function reset() {
   attempt++;
+  matchEnded('quit'); // ไม่มีผลถ้ารอบจบไปแล้ว
   hideReconnecting();
   closeModals();
   game?.dispose();
@@ -162,10 +164,12 @@ function enter(joined: Room, join: Join) {
     hideScreen();
     clearToasts();
     toast(t('matchStart'));
+    matchStarted(join.kind);
     game = startGame(joined, myId, names, {
       pause,
       toRooms: modes,
       died: (death) => {
+        matchEnded('lose');
         closeModals();
         showDeath(death, death?.killer ? names.get(death.killer) : undefined, {
           spectate: () => (hideScreen(), game?.spectate()),
@@ -199,6 +203,7 @@ function enter(joined: Room, join: Join) {
     clearInterval(ticker);
     closeModals();
     const myId = lobby?.yourId ?? -1;
+    matchEnded(result.winner === null ? 'draw' : result.winner === myId ? 'win' : 'lose');
     game?.dispose();
     game = undefined;
     showResult(result, myId, { again, leave: main });
