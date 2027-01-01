@@ -91,6 +91,7 @@ export class Match {
   readonly players = new Map<number, Player>();
   readonly listener: Listener;
   readonly scareSpots: Point[];
+  nights?: number; // โหมดเอาชีวิตรอด: คืนที่ผ่านแล้ว
   private items: Item[] = [];
   private nextItemId = 1;
   private nextRevealTick = ticks(rules.quietBeforeRevealSec);
@@ -100,6 +101,7 @@ export class Match {
     private readonly emit: Emit,
     private readonly rng: () => number = Math.random,
     private readonly map: GameMap = defaultMap,
+    private readonly hero?: number, // มีค่า = โหมดเอาชีวิตรอด: ยิงกันเองไม่เข้า และจบเมื่อคนนี้ตาย
   ) {
     this.listener = new Listener(map === defaultMap ? (sharedNav ??= new Navigation(map)) : new Navigation(map), rng);
     this.scareSpots = sampleOf(map.scareSpots, jumpscare.activePerRound, rng);
@@ -269,7 +271,7 @@ export class Match {
     this.makeLoud(p);
   }
 
-  private prey() {
+  prey() {
     return this.alive.map((p) => ({ id: p.id, x: p.move.x, y: p.move.y, z: p.move.z, crouching: p.move.crouching }));
   }
 
@@ -282,6 +284,20 @@ export class Match {
       .filter((p) => !from.alive || Math.hypot(p.move.x - from.move.x, p.move.z - from.move.z) <= config.voice.silentRadius)
       .map((p) => p.id);
     return { ids, dead: !from.alive };
+  }
+
+  /** รุ่งสาง: คนเป็นได้เลือดเพิ่ม คนตายกลับมาที่จุดนี้ */
+  recover(id: number, hp: number, at: Point): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    if (!p.alive) Object.assign(p, { alive: true, hp: 0, move: spawnState(at.x, at.z), inputs: [], fires: [], history: [], reloadUntilTick: 0, healUntilTick: 0 });
+    p.hp = Math.min(combat.maxHp, p.hp + hp);
+  }
+
+  supply(kind: Item['kind'], at: Point): void {
+    const gun = kind === 'rifle' || kind === 'smg' ? weapons[kind] : undefined;
+    this.addItem(kind, { y: 0, ...at }, gun?.mag, gun?.reserve);
+    this.emit('items', this.itemList());
   }
 
   toggleFlashlight(id: number): void {
@@ -351,7 +367,7 @@ export class Match {
     const caught = this.players.get(this.listener.step(this.tick, this.prey()) ?? -1);
     if (caught) {
       const wasStanding = caught.hp > 0;
-      caught.hp = Math.max(0, caught.hp - config.listener.damage);
+      caught.hp = Math.max(0, caught.hp - this.listener.power.damage);
       if (wasStanding) damaged.set(caught, null);
       this.emit('hit', { shooter: 0, target: caught.id });
     }
@@ -400,7 +416,7 @@ export class Match {
     let best = end;
     let target: Player | undefined;
     for (const other of this.players.values()) {
-      if (other === p || !other.alive) continue;
+      if (other === p || !other.alive || this.hero !== undefined) continue;
       const past = other.history.find((h) => h.tick >= rewindTick) ?? { ...other.move };
       const distance = rayPlayer(origin, dir, past, past.crouching);
       if (distance < best) {
@@ -469,7 +485,12 @@ export class Match {
 
   private checkEnd(): boolean {
     const alive = this.alive;
-    if (alive.length > 1) return false;
+    if (this.hero !== undefined ? this.players.get(this.hero)?.alive : alive.length > 1) return false;
+    this.finish(this.hero === undefined ? (alive[0]?.id ?? null) : null);
+    return true;
+  }
+
+  finish(winner: number | null): void {
     this.phase = 'ENDED';
     const stats: ResultMessage['stats'] = [...this.players.values()].map((p) => ({
       id: p.id,
@@ -477,11 +498,11 @@ export class Match {
       kills: p.kills,
       survivedSec: Math.round((p.alive ? this.tick : p.diedAtTick) / net.tickRate),
     }));
-    this.emit('result', { winner: alive[0]?.id ?? null, stats });
-    return true;
+    this.emit('result', { winner, stats, nights: this.nights });
   }
 
   private updateClock(): void {
+    if (this.hero !== undefined) return; // นับเป็นคืน (nights.ts)
     if (this.phase === 'PLAYING' && this.tick >= ticks(rules.durationSec)) {
       this.phase = 'OVERTIME';
       this.nextRevealTick = this.tick;

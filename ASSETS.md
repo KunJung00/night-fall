@@ -9,6 +9,7 @@
 | เส้นกระสุน รอยกระสุน สะเก็ด ปลอก | `client/src/scenes/effects.ts` |
 | ภาพผี 3 แบบ | `client/src/horror/jumpscare.ts` |
 | เสียงทั้งหมด รวมเสียงเมนู | `client/src/audio/engine.ts` |
+| เสียงพูดของบอท | เสียงอ่านในเครื่องผู้เล่น (`client/src/audio/speech.ts`) ไม่มีไฟล์แจกจ่าย |
 | ไอคอน UI | `client/src/ui/icons.ts` |
 
 ## พื้นผิวและโมเดลจาก Poly Haven (CC0 1.0)

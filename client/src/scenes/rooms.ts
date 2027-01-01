@@ -1,5 +1,5 @@
 // เลือกห้อง จับคู่ สร้าง เข้าด้วยรหัส และล็อบบี้
-import { room as cfg } from '@game/shared/config.ts';
+import { room as cfg, survival, type Difficulty } from '@game/shared/config.ts';
 import type { LobbyMessage } from '@game/shared/messages.ts';
 import type { Join } from '../net/connection.ts';
 import { play } from '../audio/engine.ts';
@@ -17,6 +17,7 @@ export interface RoomActions {
   profile(): void;
   create(): void;
   code(): void;
+  bots(): void;
   play(join: Join): void;
 }
 
@@ -33,12 +34,46 @@ export function showModes(name: string, a: RoomActions) {
     back: { onClick: a.back },
     body: [
       h('div', { className: 'modes' },
-        mode('users', 'quickMatch', t('quickMatchText', { count: cfg.minPublic }), () => a.play({ kind: 'quick' }), true),
+        mode('users', 'quickMatch', t('quickMatchText', { count: cfg.minPublic, sec: cfg.botFillSec }), () => a.play({ kind: 'quick' }), true),
         mode('plus', 'createRoom', t('createRoomText'), a.create),
         mode('key', 'joinRoom', t('joinRoomText'), a.code),
       ),
     ],
-    footer: [button({ label: t('testBots'), icon: 'target', variant: 'ghost', onClick: () => a.play({ kind: 'bots' }) }), profile],
+    footer: [button({ label: t('testBots'), icon: 'target', variant: 'ghost', onClick: a.bots }), profile],
+  });
+}
+
+export function showBots(a: RoomActions) {
+  const levels: Difficulty[] = ['easy', 'normal', 'nightmare'];
+  let difficulty = levels.find((l) => l === localStorage.getItem('botLevel')) ?? 'normal';
+  let team = localStorage.getItem('botMode') === 'survival';
+  const note = h('p', { className: 'note' });
+  const explain = () => (note.textContent = team ? t('bots.survivalText', { allies: survival.allies, nights: survival.nights }) : t('bots.soloText'));
+  explain();
+  showScreen({
+    name: 'create',
+    bg: 'watchtower',
+    title: t('testBots'),
+    back: { onClick: a.modes },
+    body: [
+      choice({
+        label: t('bots.mode'), options: [{ value: false, label: t('bots.solo') }, { value: true, label: t('bots.survival') }], value: team,
+        onChange: (on) => {
+          team = on;
+          localStorage.setItem('botMode', on ? 'survival' : 'solo');
+          explain();
+        },
+      }),
+      choice({
+        label: t('bots.level'), options: levels.map((value) => ({ value, label: t(`bots.${value}`) })), value: difficulty,
+        onChange: (level) => {
+          difficulty = level;
+          localStorage.setItem('botLevel', level);
+        },
+      }),
+      note,
+    ],
+    footer: [button({ label: t('start'), icon: 'play', variant: 'primary', onClick: () => a.play({ kind: 'bots', difficulty, survival: team }) })],
   });
 }
 
@@ -128,7 +163,7 @@ export function createLobby(a: LobbyActions) {
         h('h1', { className: 'heading plain', textContent: t('searching') }),
         h('p', { className: 'found' }, count, h('span', { textContent: ` / ${cfg.minPublic}` })),
         slots,
-        h('p', { className: 'note', textContent: t('waitingPlayers', { count: cfg.minPublic }) }),
+        h('p', { className: 'note', textContent: t('waitingPlayers', { count: cfg.minPublic, sec: cfg.botFillSec }) }),
       ],
     });
     paint = (l) => {

@@ -65,10 +65,12 @@ export function showDeath(death: DeathMessage | undefined, killer: string | unde
 export function showResult(result: ResultMessage, myId: number, a: { again(): void; leave(): void }) {
   const winner = result.stats.find((s) => s.id === result.winner);
   const won = result.winner === myId;
+  const nights = result.nights; // มีค่า = โหมดเอาชีวิตรอด
   const stats = [...result.stats].sort((x, y) => Number(y.id === result.winner) - Number(x.id === result.winner) || y.survivedSec - x.survivedSec || y.kills - x.kills);
   const facts: [string, string][] = [
+    ...(nights === undefined ? [] : [[t('res.nights'), String(nights)] as [string, string]]),
     [t('res.duration'), clock(Math.max(0, ...result.stats.map((s) => s.survivedSec)))],
-    [t('res.eliminated'), t('people', { count: result.stats.length - (winner ? 1 : 0) })],
+    ...(nights === undefined ? [[t('res.eliminated'), t('people', { count: result.stats.length - (winner ? 1 : 0) })] as [string, string]] : []),
     [t('res.total'), t('people', { count: result.stats.length })],
   ];
   clearToasts();
@@ -78,9 +80,9 @@ export function showResult(result: ResultMessage, myId: number, a: { again(): vo
     title: t('results'),
     body: [
       h('div', { className: `verdict ${winner ? '' : 'draw'}` },
-        h('p', { textContent: t(winner ? 'lastSurvivor' : 'drawText') }),
+        h('p', { textContent: nights !== undefined ? t(won ? 'night.won' : 'night.lost') : t(winner ? 'lastSurvivor' : 'drawText') }),
         winner && icon('crown'),
-        h('h2', { textContent: t(won ? 'victory' : winner ? 'winnerWord' : 'draw') }),
+        h('h2', { textContent: won ? t('victory') : nights !== undefined ? t('night.count', { night: nights }) : t(winner ? 'winnerWord' : 'draw') }),
         winner && h('strong', { textContent: winner.name }),
       ),
       h('div', { className: 'summary' },

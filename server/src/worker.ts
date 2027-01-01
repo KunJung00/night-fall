@@ -1,8 +1,14 @@
 // Worker ตัวเดียวบน Cloudflare: เสิร์ฟหน้าเว็บ (static assets) และรับ WebSocket ที่ /ws (ห้อง) กับ /online (ตัวเลขคนออนไลน์)
 import { DurableObject, exports } from 'cloudflare:workers';
-import { net, room as cfg } from '@game/shared/config.ts';
+import { net, room as cfg, type Difficulty } from '@game/shared/config.ts';
 import { frame, link, unframe } from '@game/shared/wire.ts';
 import { GameRoom, type Conn } from './rooms/GameRoom.ts';
+import { loadRecast } from './systems/navmesh.ts';
+// แพ็กเกจไม่ได้ export ไฟล์ .wasm จึงต้องอ้างด้วยพาธตรง
+import recastWasm from '../../node_modules/@recast-navigation/wasm/dist/recast-navigation.wasm.wasm';
+
+// โหลดตอนเปิด Worker: ห้องอัตโนมัติก็อาจต้องใช้บอท และทุกห้องใช้ก้อนเดียวกัน
+await loadRecast(recastWasm);
 
 interface Env {
   JOIN_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
@@ -114,6 +120,8 @@ export class RoomObject extends DurableObject {
         this.room = new GameRoom(code, {
           private: join === 'create',
           bots: join === 'bots',
+          difficulty: (query.get('difficulty') ?? undefined) as Difficulty | undefined, // GameRoom ตรวจค่าเอง
+          survival: query.get('survival') === 'true',
           roomName: query.get('roomName') ?? undefined,
           maxPlayers: Number(query.get('maxPlayers')) || undefined,
         });

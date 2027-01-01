@@ -12,7 +12,7 @@ import { applyBrightness } from './ui/display.ts';
 import { clearToasts, closeModals, hideReconnecting, showReconnecting, toast } from './ui/overlay.ts';
 import { showDeath, showPause, showResult } from './scenes/matchScreens.ts';
 import { micIsChosen, showEntry, showMain } from './scenes/menu.ts';
-import { createLobby, showConnecting, showCreate, showJoin, showModes, type RoomActions } from './scenes/rooms.ts';
+import { createLobby, showBots, showConnecting, showCreate, showJoin, showModes, type RoomActions } from './scenes/rooms.ts';
 import { showSettings, type SettingsTab } from './scenes/settingsScreen.ts';
 import { hideScreen } from './scenes/shell.ts';
 import { matchEnded, matchStarted } from './stats.ts';
@@ -81,6 +81,7 @@ const rooms: RoomActions = {
   profile: () => showEntry({ back: modes, done: proceed }),
   create: () => showCreate(rooms),
   code: () => showJoin(rooms),
+  bots: () => showBots(rooms),
   play: (join) => void play(join),
 };
 
@@ -164,11 +165,12 @@ function enter(joined: Room, join: Join) {
     hideScreen();
     clearToasts();
     toast(t('matchStart'));
-    matchStarted(join.kind);
+    matchStarted(join.kind === 'bots' && join.survival ? 'survival' : join.kind);
     game = startGame(joined, myId, names, {
       pause,
       toRooms: modes,
       died: (death) => {
+        if (finished) return; // ตายพร้อมจบรอบ: หน้าสรุปผลขึ้นแล้ว
         matchEnded('lose');
         closeModals();
         showDeath(death, death?.killer ? names.get(death.killer) : undefined, {
@@ -203,7 +205,7 @@ function enter(joined: Room, join: Join) {
     clearInterval(ticker);
     closeModals();
     const myId = lobby?.yourId ?? -1;
-    matchEnded(result.winner === null ? 'draw' : result.winner === myId ? 'win' : 'lose');
+    matchEnded(result.winner === null && result.nights === undefined ? 'draw' : result.winner === myId ? 'win' : 'lose');
     game?.dispose();
     game = undefined;
     showResult(result, myId, { again, leave: main });

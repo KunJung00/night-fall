@@ -1,11 +1,12 @@
 // กติกาของห้องหนึ่งห้อง ไม่รู้จัก Cloudflare: RoomObject เป็นคนต่อสายและเดินเวลาให้ จึงเทสต์ได้ตรง ๆ
-import { net, room as cfg, voice } from '@game/shared/config.ts';
+import { difficulty, net, room as cfg, voice, type Difficulty } from '@game/shared/config.ts';
 import { ClientMessage, type JoinOptions, type LobbyMessage, type Phase } from '@game/shared/messages.ts';
-import { encodeSnapshot } from '@game/shared/snapshot.ts';
 import { map } from '@game/shared/map.ts';
+import { encodeSnapshot } from '@game/shared/snapshot.ts';
 import type { BinaryType } from '@game/shared/wire.ts';
-import { withBots } from '../systems/bots.ts';
+import { Bots, withAllies, withBots } from '../systems/bots.ts';
 import { Match, type Emit } from '../systems/match.ts';
+import { Nights } from '../systems/nights.ts';
 
 export interface Conn {
   send(type: string, payload?: unknown): void;
@@ -54,6 +55,12 @@ export class GameRoom {
   private countdownEndsAt = 0;
   private closeAt = 0;
   private match?: Match;
+  private bots?: Bots;
+  private nights?: Nights;
+  private readonly level: Difficulty;
+  private readonly survival: boolean;
+  private fillAt = 0; // เมื่อไรให้บอทเติมห้องอัตโนมัติ 0 = ยังไม่มีคน
+  private filling = false;
   private tickDebt = 0;
   private snapshotDebt = 0;
 
@@ -62,6 +69,8 @@ export class GameRoom {
     options: Omit<JoinOptions, 'name'>,
   ) {
     this.withBots = options.bots === true;
+    this.level = options.difficulty && Object.hasOwn(difficulty, options.difficulty) ? options.difficulty : 'normal';
+    this.survival = this.withBots && options.survival === true;
     this.isPrivate = this.withBots || options.private === true;
     this.displayName = this.isPrivate ? cleanRoomName(options.roomName) : '';
     if (this.isPrivate) this.maxClients = cleanLimit(options.maxPlayers);
@@ -187,6 +196,7 @@ export class GameRoom {
     if (!this.match || !bytes?.length || bytes.length > voice.maxFrameBytes) return;
     const { ids, dead } = this.match.voiceAudience(id);
     if (ids.length === 0) return;
+    this.bots?.hearVoice(id, ids);
     const packet = new Uint8Array(bytes.length + 2);
     packet[0] = id;
     packet[1] = dead ? 1 : 0;
@@ -210,6 +220,7 @@ export class GameRoom {
     };
     seat.conn?.send('lobby', message);
     if (this.match) seat.conn?.send('items', this.match.itemList());
+    if (this.nights) seat.conn?.send('night', this.nights.message);
   }
 
   private broadcastLobby() {
@@ -220,7 +231,11 @@ export class GameRoom {
   /** ห้องอัตโนมัติ: เริ่มนับเมื่อครบขั้นต่ำ ยกเลิกเมื่อคนออกจนไม่ครบ */
   private updateCountdown() {
     if (this.isPrivate || (this.phase !== 'WAITING' && this.phase !== 'COUNTDOWN')) return;
+    if (this.seats.size === 0) this.fillAt = 0;
+    else this.fillAt ||= Date.now() + cfg.botFillSec * 1000;
     if (this.seats.size < cfg.minPublic) {
+      if (this.filling && this.seats.size > 0) return; // บอทกำลังจะมา นับต่อ
+      this.filling = false;
       this.phase = 'WAITING';
       return;
     }
@@ -231,6 +246,7 @@ export class GameRoom {
   }
 
   private readonly emit: Emit = (type, payload, toId) => {
+    this.bots?.receive(type, payload, toId);
     for (const seat of this.seats.values()) if (toId === undefined || seat.id === toId) seat.conn?.send(type, payload);
     if (toId === undefined && type === 'result') {
       this.phase = 'ENDED';
@@ -241,9 +257,14 @@ export class GameRoom {
   private startMatch() {
     this.phase = 'PLAYING';
     const seats = [...this.seats.values()];
-    const entries = this.withBots ? withBots(seats[0], map) : seats;
+    const total = this.withBots ? cfg.maxPlayers : !this.isPrivate && seats.length < cfg.minPublic ? cfg.botFillTo : 0;
+    const entries = this.survival ? withAllies(seats[0], map) : withBots(seats, total);
+    const hero = this.survival ? seats[0].id : undefined;
     this.roster = entries.map(({ id, name }) => ({ id, name }));
-    this.match = new Match(entries, this.emit);
+    this.match = new Match(entries, this.emit, Math.random, map, hero);
+    const botIds = entries.slice(seats.length).map((e) => e.id);
+    if (botIds.length > 0) this.bots = new Bots(this.match, botIds, this.emit, Math.random, map, this.level, hero);
+    if (hero !== undefined) this.nights = new Nights(this.match, hero, map, this.emit, difficulty[this.level].beast);
     for (const seat of seats) {
       this.match.setMic(seat.id, this.mics.get(seat.id));
       this.sendLobby(seat);
@@ -251,6 +272,12 @@ export class GameRoom {
   }
 
   private update(dtMs: number) {
+    if (this.phase === 'WAITING' && !this.isPrivate && this.fillAt && Date.now() >= this.fillAt) {
+      this.filling = true;
+      this.phase = 'COUNTDOWN';
+      this.countdownEndsAt = Date.now() + cfg.countdownFullSec * 1000;
+      this.broadcastLobby();
+    }
     if (this.phase === 'COUNTDOWN' && Date.now() >= this.countdownEndsAt) this.startMatch();
     if (!this.match || this.match.phase === 'ENDED') return;
 
@@ -258,6 +285,8 @@ export class GameRoom {
     this.tickDebt = Math.min(this.tickDebt + dtMs, step * 5);
     while (this.tickDebt >= step) {
       this.tickDebt -= step;
+      this.nights?.step();
+      this.bots?.step();
       this.match.step();
       this.snapshotDebt += net.snapshotRate / net.tickRate;
       if (this.snapshotDebt >= 1) {

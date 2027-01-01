@@ -13,6 +13,7 @@ import { Gun } from '../player/gun.ts';
 import { createTouch } from '../player/touch.ts';
 import { play, playCasing, playImpact, playShot, playStep, setEar, startAmbience, unlockAudio } from '../audio/engine.ts';
 import { ignoreLoudFor, micEvents, micLevel, micOn } from '../audio/mic.ts';
+import { createSpeech } from '../audio/speech.ts';
 import { createVoice } from '../audio/voice.ts';
 import { showScare } from '../horror/jumpscare.ts';
 import { isTouch } from '../settings.ts';
@@ -61,6 +62,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
   let items: ItemEntry[] = [];
   let seen: OtherSnapshot[] = [];
   const voice = createVoice((id) => seen.find((p) => p.id === id), volumes);
+  const speech = createSpeech(volumes);
   micEvents.loud = () => {
     room.send(ClientMessage.loud);
     if (latest?.self.alive) loudWarning();
@@ -178,6 +180,18 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     ignoreLoudFor(850);
   });
   on(room, 'voice', (bytes) => voice.receive(bytes));
+  let wasDawn: boolean | undefined;
+  on(room, 'night', (m) => {
+    hud.night(t(m.dawn ? 'night.dawnHud' : 'night.hud', { night: m.night, total: m.total }), !m.dawn);
+    if (wasDawn === m.dawn) return; // กลับเข้าห้องหลังหลุด
+    toast(m.dawn ? t(m.night === 1 ? 'night.prep' : 'night.dawn', { night: m.night - 1 }) : t('night.start', { night: m.night }), m.dawn ? 'ok' : 'warn');
+    wasDawn = m.dawn;
+  });
+  on(room, 'speech', (m) => {
+    const text = t(`bot.${m.line}.${m.variant as 0 | 1 | 2}`);
+    const side = speech.say(m, text);
+    if (side !== null) hud.subtitle(names.get(m.id) ?? '?', text, side, m.yell);
+  });
 
   // เสียงฝีเท้าคำนวณจากระยะที่เดินจริง ย่อตัวแล้วเงียบ
   const strides = new Map<number, { x: number; z: number; walked: number }>();
@@ -366,6 +380,7 @@ export function startGame(room: Room, myId: number, names: Map<number, string>, 
     micEvents.loud = micEvents.frame = undefined;
     stopAmbience();
     voice.dispose();
+    speech.dispose();
     touch?.dispose();
     controls.dispose();
     hud.dispose();

@@ -80,6 +80,25 @@ const RECIPES = {
     const thud = softNoise(0.08);
     return [0.35, (t: number) => (thud() * 2 + Math.sin(TAU * 70 * t) * 0.6) * Math.exp(-t * 14)] as const;
   },
+  // บอทร้องตกใจ
+  yell: () => {
+    const air = softNoise(0.4);
+    let phase = 0;
+    return [0.9, (t: number) => {
+      phase += (330 + 190 * Math.min(1, t * 9) - 150 * t + 14 * Math.sin(TAU * 27 * t)) / RATE;
+      const saw = (phase % 1) * 2 - 1;
+      return (saw * 0.45 * (0.6 + 0.4 * Math.sin(TAU * phase * 3)) + air() * 0.25) * Math.min(1, t * 40) * Math.min(1, (0.9 - t) * 4);
+    }] as const;
+  },
+  // บอทพูดบนเครื่องที่ไม่มีเสียงอ่านภาษานั้น
+  mumble: () => {
+    const throat = softNoise(0.1);
+    return [1.1, (t: number) => {
+      const syllable = Math.max(0, Math.sin(TAU * 4.3 * t)) ** 0.7;
+      const buzz = (((115 + 18 * Math.sin(TAU * 1.7 * t)) * t) % 1) * 2 - 1;
+      return (buzz * 0.28 * (0.6 + 0.4 * Math.sin(TAU * 520 * t)) + throat() * 0.4) * syllable * Math.min(1, (1.1 - t) * 6);
+    }] as const;
+  },
   pickup: () => [0.16, (t: number) => Math.sin(TAU * (t < 0.07 ? 420 : 630) * t) * 0.2 * Math.exp(-t * 14)] as const,
   crack: () => {
     const at = [0, 0.05, 0.13, 0.17].map((x) => x + Math.random() * 0.03);

@@ -1,4 +1,5 @@
 // รูปแบบข้อความระหว่างผู้เล่นกับเซิร์ฟเวอร์ (SPEC ข้อ 4.3)
+import type { Difficulty } from './config.ts';
 import type { Surface } from './surfaces.ts';
 import type { ModId, WeaponId } from './weapons.ts';
 
@@ -9,7 +10,9 @@ export interface JoinOptions {
   private?: boolean;
   roomName?: string; // เฉพาะตอนสร้างห้อง
   maxPlayers?: number; // เฉพาะตอนสร้างห้อง
-  bots?: boolean; // ห้องทดสอบ: เล่นคนเดียวกับบอทยืนนิ่ง
+  bots?: boolean; // เล่นคนเดียวกับบอท
+  difficulty?: Difficulty; // เฉพาะห้องบอท
+  survival?: boolean; // เฉพาะห้องบอท: ร่วมทีมกับบอทสู้ผู้ฟัง
 }
 
 export const ClientMessage = {
@@ -110,7 +113,27 @@ export interface RevealMessage {
 
 export interface ResultMessage {
   winner: number | null; // null = เสมอ
+  nights?: number; // โหมดเอาชีวิตรอด: จำนวนคืนที่ผ่าน
   stats: { id: number; name: string; kills: number; survivedSec: number }[];
+}
+
+/** เรื่องที่บอทพูด ข้อความจริงอยู่ในไฟล์ภาษา: bot.<line>.<variant> */
+export const speechLines = ['idle', 'noise', 'reply', 'spot', 'lost', 'hurt', 'kill', 'reload', 'heal', 'loot', 'scare', 'beast', 'overtime', 'truce', 'betray'] as const;
+export type SpeechLine = (typeof speechLines)[number];
+export const speechVariants = 3;
+
+export interface SpeechMessage {
+  id: number; // เจ้าของเสียง ผู้ฟังเลียนเสียงนี้ได้ แม้เจ้าของตายไปแล้ว
+  from: [number, number, number]; // ที่มาจริงของเสียง
+  line: SpeechLine;
+  variant: number; // 0..speechVariants-1
+  yell: boolean; // ร้องดังจนผู้ฟังได้ยิน
+}
+
+export interface NightMessage {
+  night: number; // คืนนี้ หรือคืนที่กำลังจะมาถ้า dawn
+  dawn: boolean; // ช่วงพัก
+  total: number;
 }
 
 export interface ServerMessages {
@@ -124,5 +147,7 @@ export interface ServerMessages {
   items: ItemEntry[];
   shot: ShotMessage;
   jumpscare: JumpscareMessage;
+  speech: SpeechMessage;
+  night: NightMessage;
   voice: Uint8Array; // [id ผู้พูด, 1 = ช่องคนตาย, ...Opus]
 }

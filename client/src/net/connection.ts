@@ -1,8 +1,9 @@
 import { room as cfg } from '@game/shared/config.ts';
+import type { Difficulty } from '@game/shared/config.ts';
 import type { JoinOptions, ServerMessages } from '@game/shared/messages.ts';
 import { frame, link, unframe, type BinaryType } from '@game/shared/wire.ts';
 
-export type Join = { kind: 'quick' } | { kind: 'create'; roomName?: string; maxPlayers?: number } | { kind: 'bots' } | { kind: 'code'; code: string };
+export type Join = { kind: 'quick' } | { kind: 'create'; roomName?: string; maxPlayers?: number } | { kind: 'bots'; difficulty: Difficulty; survival: boolean } | { kind: 'code'; code: string };
 
 /** สายถึงห้องหนึ่งห้อง หลุดแล้วลองกลับเข้าเองภายในเวลาที่เซิร์ฟเวอร์เก็บที่นั่งไว้ */
 export class Room {
@@ -142,6 +143,7 @@ export class Room {
 export async function connect(join: Join, name: string): Promise<Room> {
   const options: JoinOptions = { name };
   if (join.kind === 'create') Object.assign(options, { roomName: join.roomName, maxPlayers: join.maxPlayers });
+  if (join.kind === 'bots') Object.assign(options, { difficulty: join.difficulty, survival: join.survival });
   const query: Record<string, string> = { join: join.kind };
   for (const [key, value] of Object.entries(options)) if (value !== undefined) query[key] = String(value);
   if (join.kind === 'code') query.code = join.code;

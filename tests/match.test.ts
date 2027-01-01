@@ -198,7 +198,7 @@ it('โหมดบอท: ไม่มีใครเกิดซ้อนก�
   for (let seed = 1; seed <= 30; seed++) {
     let s = seed;
     const rng = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    const m = new Match(withBots({ id: 1, name: 'A' }, realMap), () => {}, rng, realMap);
+    const m = new Match(withBots([{ id: 1, name: 'A' }], 10, rng), () => {}, rng, realMap);
     const at = [...m.players.values()].map((p) => p.move);
     for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(1);
   }

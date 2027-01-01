@@ -18,6 +18,8 @@ export interface HudState {
 }
 
 const LOW_HP = 30;
+const SUBTITLE_MS = 3500;
+const MAX_SUBTITLES = 3;
 
 export function createHud(root: HTMLElement, actions: { menu(): void; cycle(step: 1 | -1): void; toRooms(): void }) {
   // เขียน DOM เฉพาะตอนค่าเปลี่ยน เพราะ update ถูกเรียกทุกเฟรม
@@ -73,8 +75,9 @@ export function createHud(root: HTMLElement, actions: { menu(): void; cycle(step
     h('div', {}, iconButton('back', t('prevPlayer'), () => actions.cycle(-1)), watched, iconButton('next', t('nextPlayer'), () => actions.cycle(1))),
     button({ label: t('toRooms'), icon: 'exit', onClick: actions.toRooms }),
   );
+  const subtitles = h('div', { className: 'hud-speech' });
   const menu = iconButton('menu', t('menu'), actions.menu, 'hud-menu');
-  root.replaceChildren(hurt, playing, top, spectator, menu);
+  root.replaceChildren(hurt, playing, top, spectator, subtitles, menu);
   root.hidden = false;
   root.classList.remove('covered');
 
@@ -86,17 +89,26 @@ export function createHud(root: HTMLElement, actions: { menu(): void; cycle(step
   let shownMic: IconName | undefined;
   let shownGap = -1;
   let shownMods = -1;
+  let night: { label: string; danger: boolean } | undefined; // โหมดเอาชีวิตรอดนับคืนแทนเวลา
 
   return {
     flashHit: () => pulse(crosshair, 'hit'),
     flashHurt: () => pulse(hurt, 'on'),
+    night: (label: string, danger: boolean) => void (night = { label, danger }),
+    /** คำพูดของบอท ลูกศรบอกทิศของเสียง (-1 ซ้าย .. 1 ขวา) */
+    subtitle(name: string, line: string, side: number, yell: boolean) {
+      const row = h('p', { className: yell ? 'yell' : '' }, h('b', { textContent: `${side < -0.25 ? '◀ ' : ''}${name}:` }), ` ${line}${side > 0.25 ? ' ▶' : ''}`);
+      subtitles.append(row);
+      if (subtitles.children.length > MAX_SUBTITLES) subtitles.firstElementChild!.remove();
+      setTimeout(() => row.remove(), SUBTITLE_MS);
+    },
     /** ซ่อนใต้เมนูหรือหน้าตาย */
     cover: (on: boolean) => root.classList.toggle('covered', on),
     update(s: Snapshot, state: HudState) {
       const me = s.self;
       const overtime = s.secondsLeft <= 0;
-      text(time, overtime ? t('overtime') : `${String(Math.floor(s.secondsLeft / 60)).padStart(2, '0')}:${String(s.secondsLeft % 60).padStart(2, '0')}`);
-      top.classList.toggle('urgent', s.secondsLeft <= 60);
+      text(time, night ? night.label : overtime ? t('overtime') : `${String(Math.floor(s.secondsLeft / 60)).padStart(2, '0')}:${String(s.secondsLeft % 60).padStart(2, '0')}`);
+      top.classList.toggle('urgent', night ? night.danger : s.secondsLeft <= 60);
       text(alive, t('alive', { count: s.aliveCount }));
       playing.hidden = !me.alive;
       spectator.hidden = me.alive;

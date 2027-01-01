@@ -7,6 +7,8 @@ export const room = {
   minPrivate: 2,
   countdownSec: 20,
   countdownFullSec: 5,
+  botFillSec: 30, // ห้องอัตโนมัติรอเท่านี้แล้วคนยังไม่ครบ: ให้บอทเติม
+  botFillTo: 8, // จำนวนรวมคนกับบอท
   codeLength: 6,
   codeAlphabet: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
   nameMin: 2,
@@ -117,4 +119,50 @@ export const match = {
   revealSec: 3,
   revealEverySec: 30,
   spawnMinDistance: 20,
+};
+
+/** บอท: ตัวเลขด้านการรับรู้ต้องไม่ดีกว่าสิ่งที่ผู้เล่นเห็นและได้ยินจริง */
+export const bot = {
+  thinkTicks: 5, // คิดทุกกี่ tick ส่วนการเดินและเล็งทำทุก tick
+  fovDeg: 120,
+  sightLit: 32, // เป้าเปิดไฟฉายหรือเพิ่งยิงจนเห็นแสงปากกระบอก
+  settleSec: 40, // ต้นรอบยังไม่ไล่ล่าใคร
+  sightSettling: 10,
+  sightDark: 8, // เป้าอยู่ในความมืด
+  sightDarkCrouched: 4,
+  hearWalk: 12, // เท่ากับระยะเสียงเท้าในเครื่องผู้เล่น
+  hearSprint: 22,
+  beastSight: 16,
+  lootRadius: 35,
+  healBelow: 60,
+  talkGapSec: 7, // ตัวเดียวกันพูดห่างกันอย่างน้อยเท่านี้
+};
+
+/** ตัวคูณฝีมือบอท และความอึดของผู้ฟังในโหมดเอาชีวิตรอด */
+export const difficulty = {
+  easy: { slow: 1.5, wobble: 1.6, bold: 0.6, settleSec: 60, beast: 0.75 },
+  normal: { slow: 1, wobble: 1, bold: 1, settleSec: bot.settleSec, beast: 1 },
+  nightmare: { slow: 0.6, wobble: 0.6, bold: 1.35, settleSec: 15, beast: 1.3 },
+};
+export type Difficulty = keyof typeof difficulty;
+
+/** พักรบกับบอทขี้กลัว: พูดออกไมค์หรือกะพริบไฟฉายใกล้ ๆ */
+export const truce = { radius: 12, chance: 0.6, minSec: 45, maxSec: 120, blinks: 3, blinkSec: 2.5 };
+
+/** โหมดเอาชีวิตรอด: ผู้เล่นกับบอทเพื่อนสู้ผู้ฟัง */
+export const survival = {
+  allies: 3,
+  nights: 10,
+  prepSec: 20,
+  dawnSec: 20,
+  lureSec: 4,
+  hpPerNight: 0.35,
+  chaseSpeed: 4.4,
+  speedPerNight: 0.1,
+  maxChaseSpeed: 5.3, // ต้องช้ากว่าวิ่งเสมอ
+  damage: 25,
+  damagePerNight: 3,
+  dawnHeal: 30,
+  reviveHp: 60,
+  medsPerNight: 2,
 };

@@ -12,7 +12,7 @@ export type Surface = keyof typeof surfaces;
 
 interface Kind {
   surface: Surface;
-  walkable?: boolean; // ผู้ฟังเดินบนนี้ได้
+  walkable?: boolean; // ผู้ฟังเดินบนนี้ได้ (บอทดูจากรูปทรงแทน)
   muffles?: boolean; // บังเสียง
 }
 

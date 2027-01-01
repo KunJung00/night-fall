@@ -21,6 +21,8 @@ export class Listener {
   x = 0;
   y = 0;
   z = 0;
+  power = { hp: cfg.repelDamage, chaseSpeed: cfg.chaseSpeed, damage: cfg.damage }; // โหมดเอาชีวิตรอดเพิ่มทุกคืน
+  repels = 0; // ถูกยิงไล่ไปแล้วกี่ครั้ง
   history: { tick: number; x: number; y: number; z: number }[] = [];
   private yaw = 0;
   private moving = false;
@@ -44,6 +46,19 @@ export class Listener {
     if (this.state === 'CHASE' || tick < this.readyTick) return;
     if (this.state === 'HIDDEN') this.appear(at, tick, prey);
     this.investigate(at, tick);
+  }
+
+  /** ไม่ตอบสนองเสียงจนถึง tick นี้ */
+  rest(until: number): void {
+    this.state = 'HIDDEN';
+    this.history = [];
+    this.readyTick = until;
+  }
+
+  /** ออกล่าทันที ไม่รอช่วงพัก */
+  hunt(at: Point, tick: number, prey: Prey[]): void {
+    this.readyTick = 0;
+    this.hear(at, tick, prey);
   }
 
   private appear(at: Point, tick: number, prey: Prey[]): void {
@@ -81,7 +96,9 @@ export class Listener {
   damage(amount: number, tick: number): void {
     if (this.state === 'HIDDEN') return;
     this.hurt += amount;
-    if (this.hurt >= cfg.repelDamage) this.vanish(tick);
+    if (this.hurt < this.power.hp) return;
+    this.repels++;
+    this.vanish(tick);
   }
 
   /** เดินหนึ่ง tick คืน id ของคนที่โดนจับ */
@@ -127,7 +144,7 @@ export class Listener {
             this.route = this.nav.path(this, target);
             this.repathTick = tick + ticks(0.4);
           }
-          this.walk(cfg.chaseSpeed);
+          this.walk(this.power.chaseSpeed);
         }
       }
     }
